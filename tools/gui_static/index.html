@@ -26,6 +26,19 @@
   .hint{color:var(--muted);font-size:12.5px}
   .grid{display:grid;grid-template-columns:300px 1fr;gap:16px}
   @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  /* 工程（项目）面板 */
+  .projpanel{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:9px;padding:11px 12px;margin-bottom:14px}
+  .projpanel h3{font-size:13px;margin:0 0 8px;color:#166534;display:flex;align-items:center;gap:6px}
+  .projpanel .pactive{font-size:12.5px;color:#166534;background:#fff;border:1px solid #bbf7d0;border-radius:6px;padding:5px 8px;margin-bottom:8px}
+  .projpanel .pactive b{color:#14532d}
+  .projpanel .pf{margin-bottom:7px}
+  .projpanel .pf label{display:block;font-size:11.5px;color:#4b5563;margin-bottom:3px}
+  .projpanel input,.projpanel select,.projpanel textarea{width:100%;border:1px solid #d1d5db;border-radius:6px;padding:6px 8px;font:inherit;font-size:12.5px;background:#fff}
+  .projpanel textarea{min-height:52px;resize:vertical}
+  .projpanel .btn{padding:5px 10px;font-size:12px}
+  .projpanel .prow{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
+  .projpanel .pmsg{font-size:11.5px;color:#166534;min-height:16px;margin-top:5px;line-height:1.5}
+  .projpanel .pmsg.err{color:var(--err)}
   .steplist{display:flex;flex-direction:column;gap:6px}
   .stepbtn{text-align:left;border:1px solid transparent;background:transparent;padding:9px 12px;border-radius:8px;cursor:pointer;color:var(--ink);font-size:14px}
   .stepbtn:hover{background:#f3f4f6}
@@ -122,6 +135,34 @@
   <section class="page on" id="tab-work">
     <div class="grid">
       <div class="panel">
+        <div class="projpanel" id="projPanel">
+          <h3>📁 工程 / 项目 <span class="badge">先初始化，后面省事</span></h3>
+          <div class="pactive" id="projActive">当前：未初始化（产物直接放工作目录）</div>
+          <div class="pf">
+            <label>新建工程名</label>
+            <input id="projName" placeholder="例如：激活课程旁白">
+          </div>
+          <div class="pf">
+            <label>文字稿（粘贴，或从下方选已有 txt）</label>
+            <textarea id="projScript" placeholder="把这一期要配音的稿子粘贴进来，一句一行；也可留空以后再填"></textarea>
+          </div>
+          <div class="prow">
+            <button class="btn" id="btnProjScriptPick" title="从本机选一个 txt 导入文字稿">从文件导入稿子</button>
+          </div>
+          <div class="prow">
+            <button class="btn primary" id="btnProjInit">新建工程</button>
+          </div>
+          <div class="pf" style="margin-top:9px">
+            <label>已有工程（切换后一键填充自动带该工程目录）</label>
+            <select id="projSelect"></select>
+          </div>
+          <div class="prow">
+            <button class="btn" id="btnProjSwitch">切换到该工程</button>
+            <button class="btn" id="btnProjRefresh" title="重新读取工程列表">刷新</button>
+          </div>
+          <div class="pmsg" id="projMsg"></div>
+          <div class="hint" style="font-size:11px;margin-top:6px">参考声音 <code>ref/</code>（录音+声纹）全局固定，所有工程共用；各工程只放自己的稿子和各阶段产物。</div>
+        </div>
         <h2>步骤</h2>
         <div class="steplist" id="steplist"></div>
         <div class="mt hint">录音页 / 盲听页是常驻网页服务，点「打开」在新标签里操作；其它步骤在这里看实时日志。</div>

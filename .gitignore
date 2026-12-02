@@ -9,6 +9,7 @@ ref/
 vo/
 bench/
 work/
+projects/
 
 # 控制台本地配置与测试产物
 tools/gui_config.json

@@ -40,6 +40,8 @@ DEFAULT_CONFIG = {
     "lang": "zh",
     "takes": 4,
     "project_dir": str(ROOT),
+    "projects_root": "projects",
+    "active_project": "",
     "recorder_port": 8765,
     "audition_port": 8766,
     "env_extra": "",
@@ -70,7 +72,9 @@ CONFIG_FIELDS = [
     {"key": "takes", "label": "每句生成遍数", "type": "number",
      "help": "voice.py 默认每句生成几遍供挑选。"},
     {"key": "project_dir", "label": "工作目录", "type": "text", "pathkind": "dir",
-     "help": "放 script.txt、ref/、vo/ 的目录；界面里的相对路径都相对它。"},
+     "help": "全局根目录：放固定不变的 ref/（参考声音）和 projects/（各工程）。没初始化工程时，稿子和产物也直接放这里。"},
+    {"key": "projects_root", "label": "工程根目录", "type": "text", "pathkind": "dir",
+     "help": "各工程文件夹的存放位置，相对「工作目录」。默认 projects。用左侧「工程初始化」创建和切换工程，不用手填。"},
     {"key": "recorder_port", "label": "录音页端口", "type": "number", "help": "录音工具页端口。"},
     {"key": "audition_port", "label": "盲听页端口", "type": "number", "help": "盲听工具页端口。"},
     {"key": "env_extra", "label": "额外环境变量", "type": "textarea",
@@ -101,6 +105,8 @@ PLABELS = {
     "tics": "口头禅表", "src": "输入 wav", "dst": "输出 wav", "tempo": "倍率",
     "report": "报告路径", "head": "片头秒", "kind": "音效预设", "seed": "随机种子",
     "round": "候选 wav 目录", "list": "录音清单 JSON",
+    # 工程初始化
+    "proj_name": "工程名称", "proj_script": "文字稿 (.txt)",
 }
 
 # 「填什么」提示：每个参数标清 目录/文件，并给默认值与示例。
@@ -118,6 +124,7 @@ FIELD_HINTS = {
     "aligner": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\Qwen3-ASR\Qwen3-ForcedAligner-0.6B"),
     "whisper": ("file", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\stt\whisper\large-v3.pt"),
     "project_dir": ("dir", r"D:\Projects\dsh\kaikou"),
+    "projects_root": ("dir", "projects（相对工作目录；放各工程文件夹）"),
     "lang": (None, "zh（中文）/ en（英文）"),
     "takes": (None, "4（交付建议 3–4；快速试跑可填 1）"),
     "recorder_port": (None, "8765"),
@@ -425,6 +432,107 @@ def safe_path(raw, cfg):
 
 
 # ---------------------------------------------------------------------------
+# 工程（项目）管理：每个工程有自己的稿子和各阶段产物；ref/ 参考声音全局固定
+# ---------------------------------------------------------------------------
+def projects_root(cfg):
+    """各工程文件夹的存放目录：projects_root 配置相对工作目录，绝对则原样。"""
+    pr = Path(cfg.get("projects_root") or "projects").expanduser()
+    return (pr if pr.is_absolute() else (project_root(cfg) / pr)).resolve()
+
+
+def active_project_dir(cfg):
+    """当前激活的工程目录；没激活返回 None。"""
+    name = (cfg.get("active_project") or "").strip()
+    if not name:
+        return None
+    d = (projects_root(cfg) / name).resolve()
+    return d if d.is_dir() else None
+
+
+def _proj_rel(p, cfg):
+    """工程目录里的路径转成相对「工作目录」的字符串，供界面填入（resolve_input 能解析）。"""
+    try:
+        return str(Path(p).resolve().relative_to(project_root(cfg)))
+    except ValueError:
+        return str(p)
+
+
+def _valid_project_name(name):
+    n = (name or "").strip()
+    if not n or n in (".", "..") or "/" in n or "\\" in n or ":" in n:
+        return False, "工程名不能为空，也不能含 / \\ : 等字符"
+    if n.startswith("."):
+        return False, "工程名不要以 . 开头"
+    return True, ""
+
+
+def project_list(cfg):
+    """列出已有工程（名字 + 是否有稿子）。"""
+    root = projects_root(cfg)
+    out = []
+    if not root.is_dir():
+        return {"root": str(root), "active": cfg.get("active_project", ""), "projects": out}
+    for d in sorted(root.iterdir(), key=lambda x: x.name.lower()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        scripts = [p.name for p in d.glob("*.txt")]
+        out.append({"name": d.name, "scripts": scripts[:5],
+                    "has_vo": (d / "vo").is_dir(),
+                    "has_timeline": (d / "timeline.json").is_file(),
+                    "active": d.name == (cfg.get("active_project") or "")})
+    return {"root": str(root), "active": cfg.get("active_project", ""), "projects": out}
+
+
+def init_project(cfg, name, script_text=None, script_path=None):
+    """新建一个工程目录：建 vo/ 等子目录，放入文字稿，并设为当前工程。"""
+    ok, err = _valid_project_name(name)
+    if not ok:
+        return None, err
+    d = (projects_root(cfg) / name).resolve()
+    if d.exists():
+        return None, f"工程「{name}」已存在"
+    try:
+        (d / "vo").mkdir(parents=True, exist_ok=False)
+        (d / "vo" / "lines").mkdir()
+        (d / "vo" / "takes").mkdir()
+        (d / "polyphone").mkdir()
+    except Exception as e:
+        return None, f"创建工程目录失败：{e}"
+    # 写稿子：优先文本，其次把已有 txt 复制进来
+    written = ""
+    try:
+        if script_text and script_text.strip():
+            lines = split_script_lines(script_text, cfg.get("lang", "zh"))
+            (d / "script.txt").write_text("\n".join(lines) + "\n", "utf-8")
+            written = _proj_rel(d / "script.txt", cfg)
+        elif script_path:
+            sp = safe_path(script_path, cfg)
+            if sp and sp.is_file():
+                import shutil
+                shutil.copyfile(sp, d / "script.txt")
+                written = _proj_rel(d / "script.txt", cfg)
+    except Exception as e:
+        return None, f"写入文字稿失败：{e}"
+    cfg["active_project"] = name
+    save_config(cfg)
+    return {"name": name, "dir": _proj_rel(d, cfg), "script": written,
+            "config": cfg}, None
+
+
+def activate_project(cfg, name):
+    """切换当前工程（空字符串 = 回到未初始化状态）。"""
+    if name:
+        ok, err = _valid_project_name(name)
+        if not ok:
+            return None, err
+        if not (projects_root(cfg) / name).is_dir():
+            return None, f"找不到工程「{name}」"
+    cfg["active_project"] = name
+    save_config(cfg)
+    return {"active": name, "projects": project_list(cfg)}, None
+
+
+# ---------------------------------------------------------------------------
 # 帮用户把「不会填」变成「点一下」
 # ---------------------------------------------------------------------------
 def split_script_lines(text, lang="zh"):
@@ -450,37 +558,62 @@ def _rel(p, root):
 
 
 def discover(cfg):
-    """扫工作目录里已有的稿子/录音/产物，给出可一键填充的路径。"""
+    """扫工作目录里已有的稿子/录音/产物，给出可一键填充的路径。
+
+    有激活工程时：稿子(脚本)与各阶段产物(vo/timeline/polyphone)都从工程目录取，
+    参考声音(ref/、ref/raw/、ref/like/)仍是全局固定的，不随工程切换。
+    """
     root = project_root(cfg)
+    proj = active_project_dir(cfg)
     d = {"scripts": [], "raw_wavs": [], "raw_txts": [], "like_wavs": [],
-         "ref_wavs": [], "vo_wavs": [], "vo_takes": [], "timelines": [], "dirs": []}
-    patterns = [
-        ("*.txt", "scripts"), ("ref/*.txt", "scripts"),
+         "ref_wavs": [], "vo_wavs": [], "vo_takes": [], "timelines": [], "dirs": [],
+         "project": (cfg.get("active_project") or ""), "project_dir": _proj_rel(proj, cfg) if proj else ""}
+    # 全局固定的参考声音：始终从工作目录的 ref/ 取
+    global_patterns = [
+        ("ref/*.txt", "scripts"),
         ("ref/raw/*.wav", "raw_wavs"), ("ref/raw/*.txt", "raw_txts"),
         ("ref/like/*.wav", "like_wavs"), ("ref/*.wav", "ref_wavs"),
+    ]
+    # 工程相关的产物：有工程时从工程目录取，否则从工作目录根取
+    scope = proj if proj else root
+    scope_patterns = [
+        ("*.txt", "scripts"),
         ("vo/*.wav", "vo_wavs"), ("vo/takes/*.wav", "vo_takes"),
         ("timeline.json", "timelines"), ("vo/timeline.json", "timelines"),
     ]
+
     def script_rank(v):
         n = Path(v).name.lower()
         # 测试/临时/副本文件排最后；正式稿子排最前
         bad = n.startswith(("_test", "_probe", "test_", "tmp", "~")) or \
               any(k in n for k in ("副本", "copy", " backup", "(1)", " - 副本"))
         good = n in ("script.txt", "script_zh.txt", "script_en.txt") or n.startswith("script")
-        # ref/ 下的稿子是用户整理过的正式稿，优先于根目录的草稿
-        in_ref = Path(v).as_posix().startswith("ref/")
-        return (1 if bad else 0, 0 if good else 1, 0 if in_ref and not bad else 1, n)
+        # 工程里的 script.txt / ref/ 下的稿子是正式稿，优先于根目录草稿
+        vp = Path(v).as_posix()
+        pro = _proj_rel(proj, cfg).replace("\\", "/") if proj else ""
+        in_proj = proj and vp.startswith(pro + "/") and n == "script.txt"
+        in_ref = vp.startswith("ref/")
+        # 工程里的 script.txt 是这一期正稿，优先级最高（比 ref/ 下历史稿还高）
+        return (1 if bad else 0, 0 if good else 1,
+                0 if in_proj and not bad else (1 if in_ref and not bad else 2), n)
 
-    for pat, key in patterns:
-        found = sorted(root.glob(pat), key=lambda x: script_rank(_rel(x, root)) if key == "scripts" else x.name.lower())
-        for p in found[:300]:
-            v = _rel(p, root)
-            if v not in d[key]:
-                d[key].append(v)
-    for name in ("ref", "ref/raw", "ref/like", "vo", "vo/takes",
-                 "vo/fast", "vo/paced", "vo/final", "vo/main"):
+    for base, pats in ((root, global_patterns), (scope, scope_patterns)):
+        for pat, key in pats:
+            found = sorted(base.glob(pat), key=lambda x: script_rank(_rel(x, root)) if key == "scripts" else x.name.lower())
+            for p in found[:300]:
+                v = _rel(p, root)
+                if v not in d[key]:
+                    d[key].append(v)
+    # 目录：ref 系列全局；vo 系列从 scope 取
+    for name in ("ref", "ref/raw", "ref/like"):
         if (root / name).is_dir():
             d["dirs"].append(name)
+    for name in ("vo", "vo/takes", "vo/fast", "vo/paced", "vo/final", "vo/main"):
+        cand = scope / name
+        if cand.is_dir():
+            v = _rel(cand, root)
+            if v not in d["dirs"]:
+                d["dirs"].append(v)
     # 合并后统一排序：正式稿子优先，测试/临时文件沉底
     d["scripts"] = sorted(d["scripts"], key=script_rank)
     return d
@@ -561,9 +694,21 @@ def recording_index(cfg):
 
 
 def autofill(step_id, cfg):
-    """按步骤给出建议参数；只填探测到的，不覆盖用户已有输入由前端决定。"""
+    """按步骤给出建议参数；只填探测到的，不覆盖用户已有输入由前端决定。
+
+    有激活工程时：稿子/产物路径都带工程前缀（如 projects/我的工程/vo），
+    参考声音 ref/ 始终全局固定不带前缀。
+    """
     d = discover(cfg)
     first = lambda k: d[k][0] if d.get(k) else ""
+    proj = active_project_dir(cfg)
+    pre = _proj_rel(proj, cfg) if proj else ""
+    def hasdir(name):
+        """判断工程内某个标准目录是否存在（d["dirs"] 存的是相对工作目录的路径）。"""
+        return pout(name).replace("/", "\\") in d["dirs"] or pout(name) in d["dirs"]
+    def pout(name):
+        """工程内的产物路径（相对工作目录）。"""
+        return f"{pre}/{name}" if pre else name
     s = {}
     if step_id == "ref_prep":
         # 只把「照稿念」(S*) 的录音放进 reads；R1 房间声、V 对照句、F 随便说都不该进参考。
@@ -593,7 +738,7 @@ def autofill(step_id, cfg):
                     s["lang"] = detect_lang(p.read_text("utf-8"))
             except Exception:
                 pass
-        s["out"] = "vo"
+        s["out"] = pout("vo")
         names = [Path(x).name for x in d["ref_wavs"]]
         if "ref.wav" in names:
             s["ref"] = "ref/ref.wav"
@@ -607,19 +752,21 @@ def autofill(step_id, cfg):
         s["script"] = first("scripts")
         voodir = "vo"
         for cand in ("vo/fast", "vo/paced"):
-            if cand in d["dirs"]:
+            if hasdir(cand):
                 voodir = cand
-        s["voodir"] = voodir
-        s["out"] = "timeline.json"
-        if "vo/narration.wav" in d["vo_wavs"]:
-            s["wav"] = "vo/narration.wav"
+        s["voodir"] = pout(voodir)
+        s["out"] = pout("timeline.json")
+        for w in d["vo_wavs"]:
+            if Path(w).name == "narration.wav":
+                s["wav"] = w
+                break
         # 做过停顿规整就勾上 speech-gap（停顿按听到的空白算）
-        s["speech_gap"] = "vo/paced" in d["dirs"]
+        s["speech_gap"] = hasdir("vo/paced")
     elif step_id == "align":
         # 变速后的中间对齐：输入 vo/fast，输出 tl_align.json 供停顿规整用
         s["script"] = first("scripts")
-        s["voodir"] = "vo/fast" if "vo/fast" in d["dirs"] else "vo"
-        s["out"] = "vo/fast/tl_align.json"
+        s["voodir"] = pout("vo/fast" if hasdir("vo/fast") else "vo")
+        s["out"] = pout("vo/fast/tl_align.json")
         s["speech_gap"] = True
     elif step_id == "polyphone":
         s["timeline"] = first("timelines")
@@ -630,22 +777,22 @@ def autofill(step_id, cfg):
     elif step_id == "tempo":
         # 变速是流水线第一步：vo/ → vo/fast。src/dst 都是「配音目录」（含 lines/），
         # 不是 wav 文件！填 wav 会被当成目录建出一堆空文件夹。
-        s["src"] = "vo" if "vo" in d["dirs"] else ""
-        s["dst"] = "vo/fast"
+        s["src"] = pout("vo" if hasdir("vo") else "")
+        s["dst"] = pout("vo/fast")
     elif step_id == "pace":
         # 停顿规整是流水线第三步：vo/fast → vo/paced（需先做过「对齐时间轴」）。
         # 输入不能取 vo/paced，否则输入输出相同会覆盖自己。
-        s["src"] = "vo/fast" if "vo/fast" in d["dirs"] else "vo"
-        s["dst"] = "vo/paced"
+        s["src"] = pout("vo/fast" if hasdir("vo/fast") else "vo")
+        s["dst"] = pout("vo/paced")
     elif step_id == "fx":
         # fx.py 的 src 是单条旁白 wav，dst 是输出 wav 文件
         wav = next((x for x in d["vo_wavs"] if "narration" in x), "")
         s["src"] = wav or first("vo_wavs")
-        s["dst"] = "vo/narration_fx.wav"
+        s["dst"] = pout("vo/narration_fx.wav")
     elif step_id == "audition":
-        s["round"] = "vo/takes" if "vo/takes" in d["dirs"] else ""
+        s["round"] = pout("vo/takes") if hasdir("vo/takes") else ""
     elif step_id == "recorder":
-        s["out"] = "ref/raw"
+        s["out"] = "ref/raw"  # 录音是全局固定的参考声音，不随工程走
     return s
 
 
@@ -850,7 +997,10 @@ class Handler(BaseHTTPRequestHandler):
                 q["example"] = ex or f.get("help", "")
                 fields.append(q)
             return self._json({"config": cfg, "config_fields": fields,
-                               "steps": steps, "root": str(ROOT)})
+                               "steps": steps, "root": str(ROOT),
+                               "projects": project_list(cfg), "discover": discover(cfg)})
+        if path == "/api/projects":
+            return self._json(project_list(cfg))
         if path == "/api/discover":
             return self._json(discover(cfg))
         if path == "/api/autofill":
@@ -937,6 +1087,23 @@ class Handler(BaseHTTPRequestHandler):
             cfg.update({k: v for k, v in body.items() if k in DEFAULT_CONFIG})
             save_config(cfg)
             return self._json({"ok": True, "config": cfg})
+
+        if path == "/api/project/init":
+            body = self._body()
+            name = body.get("name") or ""
+            text = body.get("text")
+            sp = body.get("script_path") or ""
+            r, err = init_project(cfg, name, script_text=text, script_path=sp)
+            if err:
+                return self._json({"error": err}, 400)
+            return self._json(r)
+
+        if path == "/api/project/activate":
+            body = self._body()
+            r, err = activate_project(cfg, body.get("name") or "")
+            if err:
+                return self._json({"error": err}, 400)
+            return self._json(r)
 
         if path == "/api/script/split":
             body = self._body()

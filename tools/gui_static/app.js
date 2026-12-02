@@ -346,6 +346,69 @@ async function stopPage() {
   setNote('已关闭工具页服务');
 }
 
+/* ---------- 工程 / 项目 ---------- */
+function projMsg(t, err) {
+  const el = $('#projMsg'); if (!el) return;
+  el.textContent = t || ''; el.className = 'pmsg' + (err ? ' err' : '');
+}
+function renderProjects(meta) {
+  const ps = meta && meta.projects ? meta.projects : null;
+  if (!ps) return;
+  const act = ps.active;
+  $('#projActive').innerHTML = act
+    ? `当前工程：<b>${esc(act)}</b>（产物存入 <code>${esc(ps.root)}/${esc(act)}</code>）`
+    : '当前：未初始化（产物直接放工作目录）';
+  const sel = $('#projSelect');
+  const names = (ps.projects || []).map(p => p.name);
+  sel.innerHTML = names.length
+    ? names.map(n => `<option value="${esc(n)}"${n === act ? ' selected' : ''}>${esc(n)}</option>`).join('')
+    : '<option value="">（还没有工程）</option>';
+}
+async function refreshMeta() {
+  META = await api('/api/meta');
+  renderProjects(META);
+  renderSteps();
+  renderStep();
+}
+async function projectInit() {
+  const name = $('#projName').value.trim();
+  let text = $('#projScript').value;
+  let script_path = '';
+  const MK = '⟪从文件导入⟫';
+  if (text.trim().startsWith(MK)) { script_path = text.trim().slice(MK.length).trim(); text = ''; }
+  if (!name) { projMsg('请先填写工程名', true); return; }
+  try {
+    const r = await post('/api/project/init', { name, text, script_path });
+    projMsg(`已创建工程「${r.name}」：${r.dir}${r.script ? '，稿子 ' + r.script : '（稿子留空，稍后填）'}`);
+    $('#projName').value = '';
+    $('#projScript').value = '';
+    await refreshMeta();
+    setNote(`已切到工程「${r.name}」。现在点「✨ 一键填充」会自动带入该工程目录。`);
+  } catch (e) { projMsg('新建失败：' + e.message, true); }
+}
+async function projectSwitch() {
+  const name = $('#projSelect').value;
+  if (!name) { projMsg('没有可切换的工程', true); return; }
+  try {
+    await post('/api/project/activate', { name });
+    projMsg(`已切换到工程「${name}」`);
+    await refreshMeta();
+    setNote(`已切到工程「${name}」。点「✨ 一键填充」带入该工程目录。`);
+  } catch (e) { projMsg('切换失败：' + e.message, true); }
+}
+let projScriptPickerMode = false;
+function openProjScriptPicker() {
+  projScriptPickerMode = true;
+  picker = { target: null, kind: 'file', multi: false, selected: [] };
+  $('#pickTitle').textContent = '选一个稿子 txt（双击直接导入）';
+  $('#pickChoose').textContent = '导入该 txt';
+  $('#pickChoose').style.display = '';
+  $('#pickSelectAll').style.display = 'none';
+  $('#pickMsg').textContent = '双击文件直接导入；或选中后点「导入该 txt」。';
+  $('#picker').classList.add('on');
+  browse('');
+}
+
 /* ---------- 文件浏览器 ---------- */
 // 输入框 id：步骤参数是 p_<key>，配置页是 cfg_<key>（由 picker.scope 区分）
 function inputEl(key) { return $('#' + (picker.scope === 'cfg' ? 'cfg_' : 'p_') + key); }
@@ -427,6 +490,12 @@ async function browse(path) {
             scriptPickerMode = false; closePicker(); openScriptTool();
             return;
           }
+          if (projScriptPickerMode) {
+            $('#projScript').value = '⟪从文件导入⟫ ' + tr.dataset.path;
+            projScriptPickerMode = false; closePicker();
+            projMsg('已选稿子：' + tr.dataset.path + '，点「新建工程」即导入');
+            return;
+          }
           applySelection(); closePicker();
         }
       });
@@ -500,6 +569,10 @@ function bind() {
   $('#btnLoadDoc').addEventListener('click', loadDoc);
   $('#btnAutofill').addEventListener('click', autofill);
   $('#btnScriptTool').addEventListener('click', openScriptTool);
+  $('#btnProjInit').addEventListener('click', projectInit);
+  $('#btnProjSwitch').addEventListener('click', projectSwitch);
+  $('#btnProjRefresh').addEventListener('click', async () => { try { await refreshMeta(); projMsg('工程列表已刷新'); } catch (e) { projMsg('刷新失败：' + e.message, true); } });
+  $('#btnProjScriptPick').addEventListener('click', openProjScriptPicker);
   $('#scrClose').addEventListener('click', closeScriptTool);
   $('#scrPreview').addEventListener('click', () => splitPreview(false));
   $('#scrSave').addEventListener('click', () => splitPreview(true));
@@ -508,11 +581,12 @@ function bind() {
     closeScriptTool();
     openPickerForScript();
   });
-  $('#pickClose').addEventListener('click', () => { closePicker(); if (scriptPickerMode) { scriptPickerMode = false; openScriptTool(); } });
+  $('#pickClose').addEventListener('click', () => { closePicker(); if (scriptPickerMode) { scriptPickerMode = false; openScriptTool(); } if (projScriptPickerMode) projScriptPickerMode = false; });
   $('#pickUp').addEventListener('click', () => browse($('#pickHere').textContent + '/..'));
   $('#pickPath').addEventListener('keydown', e => { if (e.key === 'Enter') browse($('#pickPath').value); });
   $('#pickClear').addEventListener('click', () => {
     if (scriptPickerMode) { $('#scrSource').value = ''; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
+    if (projScriptPickerMode) { $('#projScript').value = ''; projScriptPickerMode = false; closePicker(); return; }
     picker.selected = []; highlight();
     if (picker.target) inputEl(picker.target).value = '';
     $('#pickMsg').textContent = '已清空';
@@ -520,6 +594,13 @@ function bind() {
   // 确定按钮：文件模式用选中的文件；目录模式用当前目录；输出模式用选中文件或「当前目录/原文件名」
   $('#pickChoose').addEventListener('click', () => {
     if (scriptPickerMode) { $('#scrSource').value = $('#pickHere').textContent; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
+    if (projScriptPickerMode) {
+      const p = picker.selected[0] || '';
+      $('#projScript').value = p ? '⟪从文件导入⟫ ' + p : '';
+      projScriptPickerMode = false; closePicker();
+      projMsg(p ? '已选稿子：' + p + '，点「新建工程」即导入' : '未选文件');
+      return;
+    }
     if (picker.kind === 'dir') { if (picker.target) inputEl(picker.target).value = $('#pickHere').textContent; }
     else if (picker.kind === 'out') {
       if (picker.selected.length) { applySelection(); }  // 选中了已有文件，覆盖它
@@ -575,6 +656,7 @@ function openPickerForScript() {
   try {
     META = await api('/api/meta');
     currentStep = META.steps.find(s => s.id === 'ref_prep') || META.steps[0];
+    renderProjects(META);
     renderConfig();
     renderSteps();
     renderStep();
