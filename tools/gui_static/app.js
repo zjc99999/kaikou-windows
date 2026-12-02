@@ -123,8 +123,13 @@ function inputHTML(p) {
   if (typeof def === 'string' && def.startsWith('{{')) def = String(META.config[def.slice(2, -2)] ?? '');
   const defVal = Array.isArray(def) ? def.join(', ') : (def == null ? '' : String(def));
   const valAttr = (defVal && p.kind !== 'flag') ? ` value="${esc(defVal)}"` : '';
+  // 输出类文本字段（out / dst / report…）也给一个浏览按钮：定位目录、或选已有文件覆盖，仍可手动补文件名
+  const OUT_KEYS = ['out', 'dst', 'report', 'save_voice', 'save'];
+  const isOut = p.kind === 'text' && OUT_KEYS.includes(p.key);
   let control;
-  switch (p.kind) {
+  if (isOut) {
+    control = `<div class="picker"><input id="${id}" type="text" placeholder="输出路径（可手填，或点浏览定位）"${valAttr}>${pickBtn('out')}</div>`;
+  } else switch (p.kind) {
     case 'select':
       control = `<select id="${id}">${p.options.map(o => `<option value="${esc(o)}"${String(o) === defVal ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
       break;
@@ -328,17 +333,39 @@ function paramLabel(key) {
   for (const p of currentStep.params) if (p.key === key) return p.label || key;
   return key;
 }
+function pathBasename(v) {
+  v = String(v || '').trim();
+  const i = Math.max(v.lastIndexOf('/'), v.lastIndexOf('\\'));
+  return i >= 0 ? v.slice(i + 1) : v;
+}
+function startDirFor(key) {
+  const el = $('#p_' + key);
+  const v = el ? el.value.trim() : '';
+  const i = Math.max(v.lastIndexOf('/'), v.lastIndexOf('\\'));
+  return i >= 0 ? v.slice(0, i) : '';
+}
+function joinPath(dir, name) {
+  const sep = (dir.includes('/') && !dir.includes('\\')) ? '/' : '\\';
+  return dir.replace(/[\\\/]+$/, '') + sep + name;
+}
 function openPicker(key, kind, multi) {
-  picker = { target: key, kind, multi, selected: [] };
-  $('#pickTitle').textContent = (kind === 'dir' ? '选择目录' : '选择文件') + ' · ' + paramLabel(key);
-  $('#pickChoose').textContent = kind === 'dir' ? '选择当前目录' : '确定（用选中的文件）';
+  const el = $('#p_' + key);
+  const base = kind === 'out' ? pathBasename(el ? el.value : '') : '';
+  picker = { target: key, kind, multi, selected: [], basename: base };
+  const titles = { dir: '选择目录', file: '选择文件', out: '选择输出位置' };
+  $('#pickTitle').textContent = (titles[kind] || '选择') + ' · ' + paramLabel(key);
+  $('#pickChoose').textContent = kind === 'dir' ? '选择当前目录'
+    : (kind === 'out' ? '确定（填入当前目录）' : '确定（用选中的文件）');
   $('#pickChoose').style.display = '';
   $('#pickSelectAll').style.display = multi ? '' : 'none';
   $('#pickMsg').textContent = kind === 'dir'
     ? '双击进入目录，点「选择当前目录」确认。'
-    : (multi ? '单击文件可多选，或点「全选本目录文件」；选完点「确定」。' : '单击文件即选中，再点「确定」；双击也可直接选中。');
+    : (kind === 'out'
+        ? (base ? `双击进入目标目录，点「确定」填入「当前目录/${base}」；也可单击一个已有文件覆盖它。想只填目录就把上面的文件名清掉。`
+                : '双击进入目标目录，点「确定」填入当前目录路径。')
+        : (multi ? '单击文件可多选，或点「全选本目录文件」；选完点「确定」。' : '单击文件即选中，再点「确定」；双击也可直接选中。'));
   $('#picker').classList.add('on');
-  browse('');
+  browse(kind === 'out' ? startDirFor(key) : '');
 }
 async function browse(path) {
   // pickList 必须是 table/tbody，否则浏览器会剥离 tr/td，导致无法选中文件
@@ -369,7 +396,7 @@ async function browse(path) {
       });
       tr.addEventListener('dblclick', () => {
         if (tr.dataset.dir === 'true') browse(tr.dataset.path);   // 目录双击进入
-        else if (picker.kind === 'file') {                        // 文件双击 = 选中并直接确定
+        else if (picker.kind === 'file' || picker.kind === 'out') { // 文件双击 = 选中并直接确定
           if (picker.multi) toggleSelect(tr); else picker.selected = [tr.dataset.path];
           if (scriptPickerMode) {
             $('#scrSource').value = tr.dataset.path;
@@ -465,10 +492,17 @@ function bind() {
     if (picker.target) $('#p_' + picker.target).value = '';
     $('#pickMsg').textContent = '已清空';
   });
-  // 确定按钮：文件模式用选中的文件；目录模式用当前目录；稿子助手用当前目录
+  // 确定按钮：文件模式用选中的文件；目录模式用当前目录；输出模式用选中文件或「当前目录/原文件名」
   $('#pickChoose').addEventListener('click', () => {
     if (scriptPickerMode) { $('#scrSource').value = $('#pickHere').textContent; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
     if (picker.kind === 'dir') { if (picker.target) $('#p_' + picker.target).value = $('#pickHere').textContent; }
+    else if (picker.kind === 'out') {
+      if (picker.selected.length) { applySelection(); }  // 选中了已有文件，覆盖它
+      else if (picker.target) {
+        const dir = $('#pickHere').textContent;
+        $('#p_' + picker.target).value = picker.basename ? joinPath(dir, picker.basename) : dir;
+      }
+    }
     else { if (!picker.selected.length) { $('#pickMsg').textContent = '请先单击选中一个文件'; return; } applySelection(); }
     closePicker();
   });
