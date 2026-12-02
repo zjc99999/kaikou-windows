@@ -362,9 +362,16 @@ function renderProjects(meta) {
   const ps = meta && meta.projects ? meta.projects : null;
   if (!ps) return;
   const act = ps.active;
-  $('#projActive').innerHTML = act
-    ? `当前工程：<b>${esc(act)}</b>（产物存入 <code>${esc(ps.root)}/${esc(act)}</code>）`
-    : '当前：未初始化（产物直接放工作目录）';
+  if (act) {
+    $('#projActive').innerHTML = `当前工程：<b>${esc(act)}</b>（产物存入 <code>${esc(ps.root)}/${esc(act)}</code>）`;
+    $('#projActive').classList.remove('stale');
+  } else if (ps.stale_active) {
+    $('#projActive').innerHTML = `当前：未初始化　<span class="stale-tip">⚠ 原来的工程「${esc(ps.stale_active)}」已被删除，请新建或切换工程</span>`;
+    $('#projActive').classList.add('stale');
+  } else {
+    $('#projActive').innerHTML = '当前：未初始化（产物直接放工作目录）';
+    $('#projActive').classList.remove('stale');
+  }
   const sel = $('#projSelect');
   const names = (ps.projects || []).map(p => p.name);
   sel.innerHTML = names.length

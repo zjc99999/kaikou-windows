@@ -475,11 +475,17 @@ def _valid_project_name(name):
 
 
 def project_list(cfg):
-    """列出已有工程（名字 + 是否有稿子）。"""
+    """列出已有工程（名字 + 是否有稿子）。
+    若 active_project 指向的目录已被用户手动删掉，视为「未初始化」，
+    并通过 stale_active 把那个失效的名字带回去给界面提示，不让界面显示一个不存在的工程。"""
     root = projects_root(cfg)
+    active = cfg.get("active_project", "") or ""
+    stale = ""
+    if active and not (root / active).is_dir():
+        stale, active = active, ""
     out = []
     if not root.is_dir():
-        return {"root": str(root), "active": cfg.get("active_project", ""), "projects": out}
+        return {"root": str(root), "active": "", "stale_active": stale, "projects": out}
     for d in sorted(root.iterdir(), key=lambda x: x.name.lower()):
         if not d.is_dir() or d.name.startswith("."):
             continue
@@ -487,8 +493,8 @@ def project_list(cfg):
         out.append({"name": d.name, "scripts": scripts[:5],
                     "has_vo": (d / "vo").is_dir(),
                     "has_timeline": (d / "timeline.json").is_file(),
-                    "active": d.name == (cfg.get("active_project") or "")})
-    return {"root": str(root), "active": cfg.get("active_project", ""), "projects": out}
+                    "active": d.name == active})
+    return {"root": str(root), "active": active, "stale_active": stale, "projects": out}
 
 
 def init_project(cfg, name, script_text=None, script_path=None):
