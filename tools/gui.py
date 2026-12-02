@@ -72,7 +72,7 @@ def P(key, kind="text", flag=None, default=None, options=None, help="", required
 
 # 表单里显示中文名，不再让用户猜 script / voodir 这些参数名
 PLABELS = {
-    "reads": "原始录音", "out": "输出目录", "script": "稿子 txt", "lang": "语言",
+    "reads": "照稿录音", "free": "没稿子的录音", "out": "输出目录", "script": "稿子 txt", "lang": "语言",
     "rate": "语速倍率", "lufs": "目标响度", "wpe": "去混响", "ref": "参考段 wav",
     "takes": "每句遍数", "hint": "听写提示词", "like": "对照真录音", "voiceprint": "声纹 wav",
     "ref_tempo": "参考变速", "save_voice": "存 voice.json", "voice": "载入 voice.json",
@@ -98,7 +98,7 @@ ADVANCED_KEYS = {
 
 # 每一步「第一眼该做什么」的引导，跟着步骤一起下发到前端
 STEP_GUIDE = {
-    "ref_prep": "① 点「一键填充」自动勾选 ref/raw 里所有录音并填好对照稿 → ② 点运行。整段文字稿也能直接用（会自动按句末标点拆句），不必手动拆；输出目录填 ref。",
+    "ref_prep": "① 点「一键填充」：只挑「照稿念」的 S 系列录音填入「照稿录音」，R1 房间声 / V 对照句 / F 随便说不进这一栏（F 会单独放进「没稿子的录音」）→ ② 核对对照稿 → ③ 点运行。整段文字稿也能直接用（自动拆句）；输出目录填 ref。",
     "voice": "① 点「一键填充」（会自动找 ref.wav、ref/like/、稿子）→ ② 点运行。想让声音更像，把真录音放进 ref/like/ 后重新填充。",
     "timeline": "① 先做完「6c/6d 后期」得到 vo/narration.wav → ② 点「一键填充」→ ③ 运行。画面用《卡字》时才需要这一步。",
     "polyphone": "先看懂：expect 是 JSON 文件路径，不是把句子粘进来。不填也能跑。",
@@ -139,7 +139,8 @@ STEPS = [
      "desc": "检查 Python 包、ffmpeg、CUDA 与模型是否齐全。跑一遍再开工。", "params": []},
     {"id": "ref_prep", "name": "1 · 参考清理", "script": "ref_prep.py", "via_win": True,
      "desc": "去直流、高通、按需降噪/去混响、裁尾，产出干净的参考段和 like/。", "params": [
-         P("reads", "files_multi", help="原始录音 wav（可多选）", required=True),
+         P("reads", "files_multi", help="照稿念的录音（S1/S2…）；一键填充只挑这些", required=True),
+         P("free", "files_multi", "--free", help="没稿子、随便说的录音（F*）；用识别结果当稿"),
          P("out", "text", "--out", help="输出目录（ref/）", required=True),
          P("script", "file", "--script", help="对照稿 txt（整段文字也可，会自动拆句；别选文件夹）"),
          P("lang", "select", "--lang", "{{lang}}", ["zh", "en"], "语言"),
@@ -386,14 +387,66 @@ def effective_lang(step, params, cfg):
     return params.get("lang") or cfg.get("lang", "zh")
 
 
+def recording_index(cfg):
+    """读录音清单（list_zh.json / list_en.json），按 wav 文件名前缀给出每条录音的用途：
+    S*=照稿念（有文字稿）、R*=房间声、V*=对照句（不进参考）、F*=随便说（无稿，走 --free）。
+    一键填充据此分类，避免把没有稿子的 R1/F/V 当成照稿录音塞给 reads。"""
+    idx = {}
+    root = project_root(cfg)
+    d = discover(cfg)
+    lang_dir = cfg.get("lang", "zh")
+    candidates = [root / "tools" / "recorder" / f"list_{lang_dir}.json",
+                  root / "tools" / "recorder" / "list_zh.json",
+                  root / "tools" / "recorder" / "list_en.json"]
+    # 从已发现的录音反推前缀 -> 用途（清单文件缺失时也能工作）
+    for rel in d.get("raw_wavs", []):
+        key = Path(rel).name.split("_")[0].upper()
+        if key.startswith("S"):
+            idx[rel] = "read"      # 照稿念
+        elif key.startswith("R"):
+            idx[rel] = "room"      # 房间声
+        elif key.startswith("V"):
+            idx[rel] = "compare"   # 对照句，不进参考
+        elif key.startswith("F"):
+            idx[rel] = "free"      # 随便说，无稿
+        else:
+            idx[rel] = "read"
+    # 清单存在时按 text/lines/prompts 字段校正（更准确）
+    for path in candidates:
+        try:
+            if not path.is_file():
+                continue
+            data = json.loads(path.read_text("utf-8"))
+            items = {}
+            for it in data.get("items", []):
+                k = str(it.get("key", "")).upper()
+                kind = "read" if it.get("type") == "read" else (
+                    "room" if it.get("type") == "room" else
+                    "free" if it.get("type") == "free" else "other")
+                # V 对照句标 compare，即使 type=read 也不进参考
+                if k == "V" or "对照" in str(it.get("title", "")):
+                    kind = "compare"
+                items[k] = kind
+            for rel, prefix in list(idx.items()):
+                key = Path(rel).name.split("_")[0].upper()
+                if key in items:
+                    idx[rel] = items[key]
+            break
+        except Exception:
+            continue
+    return idx
+
+
 def autofill(step_id, cfg):
     """按步骤给出建议参数；只填探测到的，不覆盖用户已有输入由前端决定。"""
     d = discover(cfg)
     first = lambda k: d[k][0] if d.get(k) else ""
     s = {}
     if step_id == "ref_prep":
-        if d["raw_wavs"]:
-            s["reads"] = d["raw_wavs"]
+        # 只把「照稿念」(S*) 的录音放进 reads；R1 房间声、V 对照句、F 随便说都不该进参考。
+        kinds = recording_index(cfg)
+        s["reads"] = [w for w in d["raw_wavs"] if kinds.get(w) == "read"]
+        s["free"] = [w for w in d["raw_wavs"] if kinds.get(w) == "free"]
         s["out"] = "ref"
         sc = first("scripts")
         if not sc and d["raw_txts"]:
