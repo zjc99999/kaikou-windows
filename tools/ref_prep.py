@@ -10,7 +10,8 @@
 4. 候选参考段：同一条录音里连着念的整句，6.5 到 15 秒，中间没有重读和多余的词。
    打分：切下来再识别一遍要和文字对上（0.95 以上才进前排）、语速接近 --rate、8 到 13 秒最好、
    0.7 秒以上的长停顿少、没有削波、音高有起伏。
-5. 写出 OUT/ref.wav（48 kHz 24 bit，-23 LUFS）和 ref.txt，备选 ref_2、ref_3；
+   备选按 --top（默认 3）个名额挑，且互相之间文字不重复：不同遍念同一段话只占一个名额。
+5. 写出 OUT/ref.wav（48 kHz 24 bit，-23 LUFS）和 ref.txt，备选 ref_2、ref_3（最多 --top 个，文字互不相同）；
    OUT/like/：参考段以外的每一句（1.5 秒以上），给 voice.py --like 和 --voiceprint 用；OUT/report.md。
 """
 import argparse, difflib, json, math, re, sys
@@ -243,7 +244,12 @@ for c in cands[:16]:   # 识别和音高比较慢，只给初筛前 16 个做
 scored = sorted([c for c in cands if "score" in c], key=lambda c: (c["asr"] >= .95, c["score"]), reverse=True)
 top = []
 for c in scored:
-    if all(c["file"] != t["file"] or c["e"] <= t["s"] or c["s"] >= t["e"] for t in top): top.append(c)
+    # 备选参考要覆盖不同文案/语气：同一文件里重叠的片段、以及文字重复的
+    # 片段都不重复占名额。原实现只查文件+时间，不同遍念同一段话会占掉
+    # ref_2/ref_3，3 个名额只剩 2 种文案（实测 S2_1/S2_3 撞车）。
+    if any(c["file"] == t["file"] and c["s"] < t["e"] and c["e"] > t["s"] for t in top): continue
+    if any(norm(c["text"]) == norm(t["text"]) for t in top): continue
+    top.append(c)
     if len(top) == a.top: break
 if not top:
     print("没有找到 6.5 到 15 秒、连着念对的一段：多录一点，或者念慢一点、句子之间别重来", file=sys.stderr)

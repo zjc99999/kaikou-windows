@@ -11,6 +11,35 @@ let polling = null;
 let logAt = 0;
 let picker = { target: null, kind: null, multi: false, selected: [] };
 
+/* ---------- 日志：保留历史，刷新页面也不丢 ---------- */
+const LOG_KEY = 'kaikou_gui_log_v1';
+let logRows = [];   // [{t: 文本, c: 样式类}]
+function saveLog() { try { localStorage.setItem(LOG_KEY, JSON.stringify(logRows.slice(-2000))); } catch (e) {} }
+function renderLog() {
+  const box = $('#log'); if (!box) return;
+  box.innerHTML = '';
+  if (!logRows.length) { box.textContent = '（还没有任务。填好参数点「运行」后，日志会实时出现在这里。）'; return; }
+  logRows.forEach(r => { const d = document.createElement('div'); d.textContent = r.t; if (r.c) d.className = r.c; box.appendChild(d); });
+  box.scrollTop = box.scrollHeight;
+}
+function restoreLog() {
+  try { const a = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); logRows = Array.isArray(a) ? a : []; }
+  catch (e) { logRows = []; }
+  renderLog();
+}
+function addLog(line, cls) {
+  logRows.push({ t: line, c: cls || '' });
+  if (logRows.length > 2000) logRows.shift();
+  const box = $('#log');
+  if (box) {
+    if (box.textContent.startsWith('（还没有任务')) box.innerHTML = '';
+    const d = document.createElement('div'); d.textContent = line; if (cls) d.className = cls;
+    box.appendChild(d); box.scrollTop = box.scrollHeight;
+  }
+  saveLog();
+}
+function clearLog() { logRows = []; try { localStorage.removeItem(LOG_KEY); } catch (e) {} renderLog(); }
+
 async function api(path, opts) {
   const r = await fetch(path, opts);
   const ct = r.headers.get('content-type') || '';
@@ -241,23 +270,20 @@ async function runStep() {
 function watchJob(jid) {
   currentJob = jid;
   logAt = 0;
-  $('#log').textContent = '';
+  addLog('——— 新任务 ' + jid + ' 开始 ———');
   $('#jobStatus').innerHTML = '<span class="statusdot s-running"></span>运行中…';
   if (polling) clearInterval(polling);
   polling = setInterval(async () => {
     try {
       const j = await api('/api/job?id=' + encodeURIComponent(jid) + '&since=' + logAt);
       if (j.lines && j.lines.length) {
-        const box = $('#log');
         j.lines.forEach(line => {
-          const d = document.createElement('div');
-          d.textContent = line;
-          if (/error|traceback|失败|exception|assert/i.test(line)) d.className = 'err';
-          else if (/done|完成|没有问题|VOICE LINES DONE/i.test(line)) d.className = 'ok';
-          box.appendChild(d);
+          let cls = '';
+          if (/error|traceback|失败|exception|assert/i.test(line)) cls = 'err';
+          else if (/done|完成|没有问题|VOICE LINES DONE/i.test(line)) cls = 'ok';
+          addLog(line, cls);
         });
         logAt = j.total;
-        box.scrollTop = box.scrollHeight;
       }
       if (j.status !== 'running') {
         clearInterval(polling); polling = null;
@@ -407,7 +433,7 @@ function bind() {
   $('#btnDoctor').addEventListener('click', doctor);
   $('#btnOpenPage').addEventListener('click', openPage);
   $('#btnStopPage').addEventListener('click', stopPage);
-  $('#btnClearLog').addEventListener('click', () => { $('#log').textContent = ''; });
+  $('#btnClearLog').addEventListener('click', clearLog);
   $('#btnOutput').addEventListener('click', browseOutput);
   $('#btnLoadDoc').addEventListener('click', loadDoc);
   $('#btnAutofill').addEventListener('click', autofill);
@@ -454,6 +480,7 @@ function openPickerForScript() {
 
 (async function init() {
   bind();
+  restoreLog();
   try {
     META = await api('/api/meta');
     currentStep = META.steps.find(s => s.id === 'ref_prep') || META.steps[0];
