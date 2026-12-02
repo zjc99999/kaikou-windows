@@ -47,7 +47,7 @@ for n, raw in enumerate(lines, 1):
     dur = len(UNIT.findall(say)) / a.cps + pause
     total += dur; sec_t[cur] = sec_t.get(cur, 0) + dur
     where = f"第 {n} 行 [{cur}]"
-    if "【" in l:
+    if "【" in l and re.search(r"后补|待定|待补|待填|未定|TBD|TODO|占位|xxx|XXX", l):
         problems.append(f"{where} 占位句，还没定稿")
     if "—" in l or "——" in l:
         problems.append(f"{where} 有破折号")

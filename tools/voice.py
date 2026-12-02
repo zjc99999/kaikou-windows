@@ -92,8 +92,11 @@ def parse(path):
     for raw in Path(path).read_text("utf-8").splitlines():
         l = raw.strip()
         if not l or l.startswith("#") or l.startswith("@"): continue
-        # 带【】的是等数据的占位句，不配音（timeline 里按字数估时长）
-        if "【" in l and not l.startswith("["): items.append(None); continue
+        # 只有形如「【本期实测后补数字】」的待定稿才跳过：必须同时带【】和明确的待办词。
+        # 普通文案用【】做强调（如「【早鸟：前100名…】」）应当照常念，不能被静默跳过。
+        if "【" in l and not l.startswith("[") and re.search(r"后补|待定|待补|待填|未定|TBD|TODO|占位|xxx|XXX", l):
+            print(f"  跳过占位句（含待办标记）：{l[:40]}", flush=True)
+            items.append(None); continue
         if l.startswith("["): section = l[1:-1]; continue
         pause = 0.4
         if "|" in l: l, p = l.rsplit("|", 1); pause = float(p); l = l.strip()
