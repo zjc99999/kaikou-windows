@@ -115,7 +115,7 @@ async function saveConfig() {
     META.config = r.config;
     renderCfgView();
     $('#cfgNote').textContent = '已保存到 tools/gui_config.json';
-    // 换了声音引擎后，工程目录按引擎分层，刷新一下左侧工程面板/步骤提示
+    // 换了声音引擎后，产物目录（工程内的引擎层）变了，刷新左侧工程面板
     await refreshMeta();
   } catch (e) { $('#cfgNote').textContent = '保存失败：' + e.message; }
 }
@@ -366,24 +366,30 @@ function renderProjects(meta) {
   const act = ps.active;
   const eng = ps.engine || (META.config && META.config.tts_engine) || 'qwen';
   const root = ps.root || '';
+  const ell = (ps.projects || []).find(p => p.name === act);
   if (act) {
-    const dir = ps.active_dir || (root + '\\' + act);
-    $('#projActive').innerHTML = `当前引擎：<b>${esc(eng)}</b>　当前工程：<b>${esc(act)}</b><br>产物存入 <code>${esc(dir)}</code>`;
+    const dir = ps.active_dir || (root + '\\' + act + '\\' + eng);
+    const others = (ell && ell.engines || []).filter(e => e !== eng);
+    const otherTip = others.length ? `<br>此工程还做过：<b>${others.map(esc).join('、')}</b>（切到对应引擎可接着做/对比）` : '';
+    $('#projActive').innerHTML = `当前工程：<b>${esc(act)}</b>　当前引擎：<b>${esc(eng)}</b><br>产物存入 <code>${esc(dir)}</code>${otherTip}`;
     $('#projActive').classList.remove('stale');
   } else if (ps.stale_active) {
     const inEng = (ps.stale_in || []).length
-      ? `（这个工程在引擎 ${ps.stale_in.map(esc).join('、')} 下，切到对应引擎即可继续）` : '（原工程已删除或换了引擎）';
-    $('#projActive').innerHTML = `当前引擎：<b>${esc(eng)}</b>　当前：未初始化　<span class="stale-tip">⚠ 原来的工程「${esc(ps.stale_active)}」${inEng}</span>`;
+      ? `（这个工程在引擎 ${ps.stale_in.map(esc).join('、')} 下，切到对应引擎即可继续）` : '（原工程已删除）';
+    $('#projActive').innerHTML = `当前：未初始化　<span class="stale-tip">⚠ 原来的工程「${esc(ps.stale_active)}」${inEng}</span>`;
     $('#projActive').classList.add('stale');
   } else {
-    $('#projActive').innerHTML = `当前引擎：<b>${esc(eng)}</b>　当前：未初始化（产物直接放工作目录）`;
+    $('#projActive').innerHTML = `当前：未初始化（产物直接放工作目录）`;
     $('#projActive').classList.remove('stale');
   }
   const sel = $('#projSelect');
-  const names = (ps.projects || []).map(p => p.name + (p.legacy ? '（旧格式）' : ''));
+  const names = (ps.projects || []).map(p => {
+    const tag = (p.legacy ? '（旧格式）' : '') + ((p.engines || []).length ? '（' + p.engines.join('/') + '）' : '');
+    return { name: p.name, label: p.name + tag };
+  });
   sel.innerHTML = names.length
-    ? names.map(n => `<option value="${esc(n.replace('（旧格式）',''))}"${n.replace('（旧格式）','') === act ? ' selected' : ''}>${esc(n)}</option>`).join('')
-    : `<option value="">（引擎 ${esc(eng)} 下还没有工程）</option>`;
+    ? names.map(x => `<option value="${esc(x.name)}"${x.name === act ? ' selected' : ''}>${esc(x.label)}</option>`).join('')
+    : `<option value="">（还没有工程，先在上面新建一个）</option>`;
 }
 async function refreshMeta() {
   META = await api('/api/meta');
@@ -400,7 +406,7 @@ async function projectInit() {
   if (!name) { projMsg('请先填写工程名', true); return; }
   try {
     const r = await post('/api/project/init', { name, text, script_path });
-    projMsg(`已在引擎「${r.engine || 'qwen'}」下创建工程「${r.name}」：${r.dir}${r.script ? '，稿子 ' + r.script : '（稿子留空，稍后填）'}`);
+    projMsg(`已创建工程「${r.name}」（引擎 ${r.engine || 'qwen'}）：${r.dir}${r.script ? '，稿子 ' + r.script : '（稿子留空，稍后填）'}`);
     $('#projName').value = '';
     $('#projScript').value = '';
     await refreshMeta();
