@@ -65,9 +65,12 @@ CONFIG_FIELDS = [
 ]
 
 
-def P(key, kind="text", flag=None, default=None, options=None, help="", required=False):
-    return {"key": key, "kind": kind, "flag": flag, "default": default,
-            "options": options or [], "help": help, "required": required}
+def P(key, kind="text", flag=None, default=None, options=None, help="", required=False, label=None):
+    d = {"key": key, "kind": kind, "flag": flag, "default": default,
+         "options": options or [], "help": help, "required": required}
+    if label:
+        d["label"] = label   # 同名参数在不同步骤含义不同（如 dst 有时是文件、有时是目录）
+    return d
 
 
 # 表单里显示中文名，不再让用户猜 script / voodir 这些参数名
@@ -103,8 +106,8 @@ STEP_GUIDE = {
     "timeline": "① 先做完「6c/6d 后期」得到 vo/narration.wav → ② 点「一键填充」→ ③ 运行。画面用《卡字》时才需要这一步。",
     "polyphone": "先看懂：expect 是 JSON 文件路径，不是把句子粘进来。不填也能跑。",
     "lint": "检查稿子是否像人话。直接填 script.txt 运行。",
-    "tempo": "输入一般是 vo/narration.wav；输出填 vo/final.wav。倍率 1.1 = 快 10%。",
-    "pace": "需要 timeline.json 才能规整停顿。",
+    "tempo": "①「输入配音目录」选 vo/（里面要有 lines/ 子目录，是「克隆配音」的产物）→ ②「输出配音目录」填 vo/fast（脚本自动新建）→ ③ 倍率 1.1 = 快 10%。注意：这里填的是目录，不是 wav 文件！填 wav 会被当成目录建出空文件夹。变速后要重新跑「6a 时间轴」指向 vo/fast 才能拼出整条旁白。",
+    "pace": "输入配音目录（如 vo/fast，需先跑过 6a 时间轴生成 align/）→ 输出填 vo/paced。同样填的是目录，不是 wav。",
     "fx": "三种预设任选：canyon 空谷 / tape 老录音机 / water 水下。",
     "audition": "候选目录填 vo/takes，点「打开工具页」在浏览器里盲听挑版本。",
     "recorder": "点「打开工具页」，按清单逐条录。录完不用手动整理，下一步「参考清理」会自动发现 ref/raw。",
@@ -200,15 +203,15 @@ STEPS = [
          P("tics", "file", "--tics", help="口头禅表"),
      ]},
     {"id": "tempo", "name": "6c · 变速不变调", "script": "tempo.py", "via_win": True,
-     "desc": "整体快一点/慢一点，不改音高。", "params": [
-         P("src", "file", help="输入 wav", required=True),
-         P("dst", "text", help="输出 wav 路径", required=True),
-         P("tempo", "number", "--tempo", "1.0", None, "倍率（1.1 = 快 10%）"),
+     "desc": "整体快一点/慢一点，不改音高。输入输出都是「配音目录」（含 lines/ 和 align/），不是 wav 文件。", "params": [
+         P("src", "dir", help="输入配音目录（默认 vo/，里面要有 lines/）", required=True, label="输入配音目录"),
+         P("dst", "dir", help="输出配音目录（默认 vo/fast；脚本会新建 lines/、align/、cache/）", required=True, label="输出配音目录"),
+         P("tempo", "number", "--tempo", "1.07", None, "倍率（1.1 = 快 10%）"),
      ]},
     {"id": "pace", "name": "6d · 停顿规整", "script": "pace.py", "via_win": True,
-     "desc": "按 timeline.json 重排静音，产出规整后的旁白。", "params": [
-         P("src", "file", help="输入 wav", required=True),
-         P("dst", "text", help="输出 wav 路径", required=True),
+     "desc": "按 timeline.json 重排静音，产出规整后的旁白。输入输出都是「配音目录」。", "params": [
+         P("src", "dir", help="输入配音目录（如 vo/fast，里面要有 lines/、align/）", required=True, label="输入配音目录"),
+         P("dst", "dir", help="输出配音目录（默认 vo/paced）", required=True, label="输出配音目录"),
          P("report", "text", "--report", help="报告路径"),
          P("head", "number", "--head", help="片头秒"),
          P("tail", "number", "--tail", help="片尾秒"),
@@ -345,10 +348,13 @@ def discover(cfg):
     ]
     def script_rank(v):
         n = Path(v).name.lower()
-        # 测试/临时文件排最后；正式稿子排最前
-        bad = n.startswith(("_test", "_probe", "test_", "tmp", "~"))
+        # 测试/临时/副本文件排最后；正式稿子排最前
+        bad = n.startswith(("_test", "_probe", "test_", "tmp", "~")) or \
+              any(k in n for k in ("副本", "copy", " backup", "(1)", " - 副本"))
         good = n in ("script.txt", "script_zh.txt", "script_en.txt") or n.startswith("script")
-        return (1 if bad else 0, 0 if good else 1, n)
+        # ref/ 下的稿子是用户整理过的正式稿，优先于根目录的草稿
+        in_ref = Path(v).as_posix().startswith("ref/")
+        return (1 if bad else 0, 0 if good else 1, 0 if in_ref and not bad else 1, n)
 
     for pat, key in patterns:
         found = sorted(root.glob(pat), key=lambda x: script_rank(_rel(x, root)) if key == "scripts" else x.name.lower())
@@ -356,7 +362,8 @@ def discover(cfg):
             v = _rel(p, root)
             if v not in d[key]:
                 d[key].append(v)
-    for name in ("ref", "ref/raw", "ref/like", "vo", "vo/takes"):
+    for name in ("ref", "ref/raw", "ref/like", "vo", "vo/takes",
+                 "vo/fast", "vo/paced", "vo/final", "vo/main"):
         if (root / name).is_dir():
             d["dirs"].append(name)
     # 合并后统一排序：正式稿子优先，测试/临时文件沉底
@@ -491,10 +498,22 @@ def autofill(step_id, cfg):
         s["wav"] = wav or first("vo_wavs")
     elif step_id == "lint":
         s["script"] = first("scripts")
-    elif step_id in ("tempo", "pace", "fx"):
+    elif step_id in ("tempo", "pace"):
+        # tempo.py / pace.py 的 src、dst 都是「配音目录」（里面要有 lines/、align/），
+        # 不是 wav 文件！填 wav 会被当成目录建出一堆空文件夹。
+        src = ""
+        if "vo" in d["dirs"]:
+            src = "vo"
+        for cand in ("vo/fast", "vo/paced"):
+            if cand in d["dirs"]:
+                src = cand
+        s["src"] = src
+        s["dst"] = "vo/fast" if step_id == "tempo" else "vo/paced"
+    elif step_id == "fx":
+        # fx.py 的 src 是单条旁白 wav，dst 是输出 wav 文件
         wav = next((x for x in d["vo_wavs"] if "narration" in x), "")
         s["src"] = wav or first("vo_wavs")
-        s["dst"] = "vo/final.wav"
+        s["dst"] = "vo/narration_fx.wav"
     elif step_id == "audition":
         s["round"] = "vo/takes" if "vo/takes" in d["dirs"] else ""
     elif step_id == "recorder":
@@ -687,7 +706,7 @@ class Handler(BaseHTTPRequestHandler):
             steps = []
             for s in STEPS:
                 x = dict(s)
-                x["params"] = [dict(p, label=PLABELS.get(p["key"], p["key"]),
+                x["params"] = [dict(p, label=p.get("label") or PLABELS.get(p["key"], p["key"]),
                                     advanced=p["key"] in ADVANCED_KEYS)
                                for p in s["params"]]
                 x["guide"] = STEP_GUIDE.get(s["id"], "")

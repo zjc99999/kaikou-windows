@@ -137,6 +137,9 @@ function inputHTML(p) {
     case 'files_multi':
       control = `<div class="picker"><input id="${id}" type="text" placeholder="可多选，或点浏览后「全选」"${valAttr}>${pickBtn('file')}</div>`;
       break;
+    case 'dir':
+      control = `<div class="picker"><input id="${id}" type="text" placeholder="目录路径"${valAttr}>${pickBtn('dir')}</div>`;
+      break;
     case 'number':
       control = `<input id="${id}" type="number" step="any"${valAttr}>`;
       break;
