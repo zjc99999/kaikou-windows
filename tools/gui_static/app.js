@@ -349,6 +349,13 @@ async function browse(path) {
     picker.dir = r.path;
     $('#pickPath').value = r.path;
     $('#pickHere').textContent = r.path;
+    // 盘符快捷跳转（本机所有磁盘）——让其他磁盘的文件也能选
+    if (r.drives && r.drives.length) {
+      $('#pickDrives').innerHTML = r.drives.map(d =>
+        `<button class="btn" data-drive="${esc(d)}">${esc(d)}</button>`).join('');
+      $('#pickDrives').querySelectorAll('button[data-drive]').forEach(b =>
+        b.addEventListener('click', () => browse(b.dataset.drive)));
+    }
     $('#pickList').innerHTML = r.items.map(it =>
       `<tr data-path="${esc(it.path)}" data-dir="${it.dir}" data-name="${esc(it.name)}">
         <td>${it.dir ? '📁' : (/\.(wav|mp3|m4a|flac)$/i.test(it.name) ? '🎵' : '📄')} ${esc(it.name)}</td>

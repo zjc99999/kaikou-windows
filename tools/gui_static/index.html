@@ -41,6 +41,8 @@
   .picker{display:flex;gap:6px}
   .picker input{flex:1}
   .picker button{white-space:nowrap}
+  .drives{display:flex;gap:5px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line);margin-bottom:4px}
+  .drives button{padding:3px 9px;font-size:12px;background:#eef4ff;border-color:#c7d9f7}
   button.btn{border:1px solid var(--line);background:#fff;border-radius:7px;padding:7px 13px;cursor:pointer;font:inherit;font-size:13px}
   button.btn:hover{background:#f3f4f6}
   button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -217,10 +219,11 @@
   <div class="box">
     <div class="top">
       <b id="pickTitle">选择文件</b>
-      <input id="pickPath" placeholder="可直接输入路径，回车跳转">
+      <input id="pickPath" placeholder="可直接输入路径（如 D:\）回车跳转">
       <button class="btn" id="pickUp">↑ 上级</button>
       <button class="btn" id="pickClose">关闭</button>
     </div>
+    <div class="drives" id="pickDrives"></div>
     <table class="files list" id="pickList"><tbody></tbody></table>
     <div class="foot">
       <span id="pickHere"></span>

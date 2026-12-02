@@ -285,8 +285,16 @@ def resolve_input(value, cfg):
     return str(p)
 
 
+def list_drives():
+    """列出本机所有可用盘符（Windows），供文件浏览器快捷跳转。"""
+    import string
+    if os.name != "nt":
+        return ["/"]
+    return [f"{c}:\\" for c in string.ascii_uppercase if Path(f"{c}:\\").exists()]
+
+
 def safe_path(raw, cfg):
-    """只允许访问工作目录和 ComfyUI 根目录，防目录穿越。"""
+    """本地单机工具（只监听 127.0.0.1）：允许访问任意绝对路径；相对路径相对工作目录。"""
     s = unquote(str(raw)).strip()
     if not s:
         return None
@@ -294,19 +302,9 @@ def safe_path(raw, cfg):
     if not p.is_absolute():
         p = project_root(cfg) / p
     try:
-        p = p.resolve()
+        return p.resolve()
     except Exception:
         return None
-    roots = [project_root(cfg)]
-    if cfg.get("comfy_root"):
-        roots.append(Path(cfg["comfy_root"]).expanduser().resolve())
-    for r in roots:
-        try:
-            p.relative_to(r)
-            return p
-        except ValueError:
-            continue
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -759,7 +757,8 @@ class Handler(BaseHTTPRequestHandler):
                                   "path": str(c)})
             except Exception as e:
                 return self._json({"error": str(e)}, 400)
-            return self._json({"path": str(base), "parent": str(base.parent), "items": items})
+            return self._json({"path": str(base), "parent": str(base.parent),
+                               "drives": list_drives(), "items": items})
         if path == "/api/file":
             raw = q.get("path", [""])[0]
             p = safe_path(raw, cfg)
