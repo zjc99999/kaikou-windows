@@ -19,7 +19,7 @@
 - 稿子格式：一句一行；[段落名] 开新段；{念法=>字幕}；行尾 "| 0.4" 是句后停顿秒数。
 - 可以断点续跑：念法和声音（参考段、声纹）都没变的句子直接跳过。所有遍都留在 takes/，方便换耳朵挑。
 """
-import argparse, datetime, difflib, hashlib, json, math, re, shutil, subprocess, tempfile, time
+import argparse, datetime, difflib, hashlib, json, math, os, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 import librosa, mlx_whisper, numpy as np, soundfile as sf
 import mlx.core as mx
@@ -269,6 +269,45 @@ for m in LINES.glob("L*.json"):
 model = None; t0 = time.time()
 SR = 24000
 
+# 本次克隆的运行日志：写在输出 vo/ 目录里，文件名带引擎名前缀，方便跨引擎、跨参数对比统计
+ENGINE = os.environ.get("KAIKOU_TTS_ENGINE", "qwen").strip().lower() or "qwen"
+RUN_LOG = OUT/f"{ENGINE}_clone_{datetime.datetime.now():%Y%m%d_%H%M%S}.log"
+RUN_DURS = []          # 每句音频时长，收尾算总长
+_RUN_PREV = [t0]       # 上一句落盘时刻，算单句耗时
+
+
+def log_header():
+    RUN_LOG.write_text("\n".join([
+        "克隆配音运行日志",
+        f"声音引擎: {ENGINE}    开始时间: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}",
+        f"语言: {a.lang}    每句遍数: {a.takes}    整段念: {bool(a.chunk_words)}    温度: {a.temperature}",
+        f"参考段: {REF}",
+        f"文字稿: {a.script}",
+        "-" * 64,
+        f"{'句':>4} {'段落':<10} {'音频s':>7} {'耗时s':>7} {'缓存':<4} 句子内容",
+    ]) + "\n", "utf-8")
+
+
+def log_sentence(it, info, cached=False):
+    now = time.time(); step = now - _RUN_PREV[0]; _RUN_PREV[0] = now
+    dur = float(info.get("dur", 0) or 0)
+    RUN_DURS.append(dur)
+    say = str(it["say"]).replace("\n", " ")
+    with RUN_LOG.open("a", encoding="utf-8") as f:
+        f.write(f"{it['i']:>4} {str(it.get('section') or '')[:10]:<10} {dur:>7.2f} {step:>7.2f} "
+                f"{'是' if cached else '否':<4} {say}\n")
+
+
+def log_finish():
+    total = time.time() - t0
+    with RUN_LOG.open("a", encoding="utf-8") as f:
+        f.write("-" * 64 + "\n")
+        f.write(f"合计 {len(RUN_DURS)} 句；音频总长 {sum(RUN_DURS):.2f} 秒；本次总用时 {total:.1f} 秒\n")
+    print("克隆日志：", RUN_LOG, flush=True)
+
+
+log_header()
+
 
 def cached_of(it):
     """以前没记声音的缓存照旧能用；记了声音的，要同一个声音才能用"""
@@ -434,6 +473,7 @@ def run_chunk(g):
                 "syl_rate": round(syllables(it["say"])/speech_secs(piece, sr), 2), "chunk_rate": best["chunk_rate"], "stretch": f,
                 "st_std": pitch_spread(piece, sr), **({"like": best["like"]} if "like" in best else {})}
         put(it, piece, sr, info)
+        log_sentence(it, info)
         if info["ratio"] < .98: print(f"  注意：第 {it['i']} 句听着像「{heard}」，稿子是「{it['say']}」，听一下", flush=True)
     print(tag, g[0]["section"], f"{len(g)} 句", "ratio", best["ratio"], "stumbles", best["stumbles"], "rate", best["chunk_rate"], "x", f,
           "|", best["heard"][:60], f"[{round(time.time()-t0)}s]", flush=True)
@@ -445,13 +485,13 @@ if a.chunk_words:
         if only and not any(it["i"] in only for it in g): continue
         ds = [cached_of(it) for it in g]
         if all(ds):
-            for it, d in zip(g, ds): from_cache(it, d)
+            for it, d in zip(g, ds): from_cache(it, d); log_sentence(it, d, cached=True)
             continue
         run_chunk(g)
 for it in ([] if a.chunk_words else items):
     if only and it["i"] not in only: continue
     cached = cached_of(it)
-    if cached: from_cache(it, cached); continue
+    if cached: from_cache(it, cached); log_sentence(it, cached, cached=True); continue
     # 生成长度上限：按预计秒数 × 12 帧/秒 × 1.8 倍余量（中文约 4 字/秒，英文约 2.6 词/秒）
     secs = len(it["say"].split())/2.6 if EN else len(it["say"])/4.0
     best, budget = None, int(secs*12*1.8)+40
@@ -484,6 +524,7 @@ for it in ([] if a.chunk_words else items):
         y, info["stretch"] = fit(y, best["sr"], it["say"]); y = cap_pauses(y, best["sr"])
         info.update(dur=round(len(y)/best["sr"], 3), syl_rate=round(syllables(it["say"])/speech_secs(y, best["sr"]), 2))
     put(it, y, best["sr"], info)
+    log_sentence(it, info)
     if best.get("end_db", -99) > -30 or best.get("decay_ms", 999) < 25:
         print(f"  注意：第 {it['i']} 句 {a.takes} 遍的收尾都不干净（结尾 {best['end_db']} dB，落下 {best['decay_ms']} 毫秒），加 --takes 重配这一句", flush=True)
     print(it["i"], it["section"], info["dur"], "s", info.get("syl_rate", best["cps"]), "syl/s" if EN else "cps",
@@ -502,4 +543,5 @@ if a.save_voice:   # 定下来的声音存成包，以后 --voice 直接用
         "voiceprint_from": [str(p) for p in VPS], "like_from": [str(p) for p in LIKE], "model": a.model, "voice_key": VOICE,
         "saved": datetime.date.today().isoformat()}, ensure_ascii=False, indent=1), "utf-8")
     print("声音包已存：", V, "（以后 --voice", V, "直接用）", flush=True)
+log_finish()
 print("VOICE LINES DONE", flush=True)
