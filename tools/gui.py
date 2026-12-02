@@ -185,6 +185,7 @@ FIELD_OVERRIDES = {
     ("polyphone", "out"): ("dir", "polyphone（输出目录）"),
     ("lint", "report"): ("file", "lint_report.txt（检查报告，默认存项目根）"),
     ("timeline", "out"): ("file", "timeline.json（最终时间轴输出文件）"),
+    ("timeline", "wav"): ("file", "vo/narration.wav（整条旁白成品，一键填充带出，必填）"),
     ("align", "out"): ("file", "vo/fast/tl_align.json（对齐结果，给停顿规整用）"),
     ("align", "voodir"): ("dir", "vo/fast（变速后的配音目录，里面要有 lines/）"),
     ("fx", "dst"): ("file", "vo/narration_fx.wav（输出 wav 文件）"),
@@ -221,7 +222,7 @@ STEP_GUIDE = {
     "tempo": "【可选·变速】①「输入配音目录」选 vo/（里面要有 lines/ 子目录，是「克隆配音」的产物）→ ②「输出配音目录」填 vo/fast（脚本自动新建）→ ③ 倍率 1.1 = 快 10%。注意：这里填的是目录，不是 wav 文件！填 wav 会被当成目录建出空文件夹。变速后 vocals 时长变了，要接着跑「对齐时间轴」再跑「最终时间轴」。",
     "align": "【配合变速/停顿】这一步给「变速后」的句子重新对齐，生成 align/ 给「停顿规整」用。输入配音目录填 vo/fast，输出 timeline.json 填 vo/fast/tl_align.json，勾上 speech-gap。不做变速/停顿的话可跳过。",
     "pace": "【可选·停顿规整】输入配音目录填 vo/fast（必须先跑过「对齐时间轴」生成 align/）→ 输出填 vo/paced。同样填的是目录，不是 wav。规整完再跑「最终时间轴」拼出整条旁白。",
-    "timeline": "【最终·组装】把挑好的句子拼成一条整条旁白，并给每个字标上时间。输入配音目录：没做后期填 vo/；做了变速填 vo/fast；又做了停顿规整填 vo/paced。整条旁白 wav 填 vo/narration.wav（一键填充会带出）。点运行即产出 timeline.json + 整条旁白——到这一步旁白就能用了。",
+    "timeline": "【最终·组装】把挑好的句子拼成一条整条旁白，并给每个字标上时间。输入配音目录：没做后期填 vo/；做了变速填 vo/fast；又做了停顿规整填 vo/paced。整条旁白 wav（必填）填 vo/narration.wav（一键填充会带出这个成品路径）。点运行即产出 timeline.json + 整条旁白——到这一步旁白就能用了。",
     "polyphone": "【可选·质检】用 Whisper 给多音字逐处打分，标出可疑读音让你复核（ASR 回听会「按上下文猜对字」，抓不到这类错）。输入是「最终时间轴」产出的 timeline.json 和那条整条旁白 wav。expect 是 JSON 文件路径，不是把句子粘进来；不填也能跑。",
     "fx": "【可选·音效】三种预设任选：canyon 空谷 / tape 老录音机 / water 水下。输入是整条旁白 wav，输出是加过音效的 wav。",
 }
@@ -329,7 +330,7 @@ STEPS = [
          P("script", "file", help="本项目的文字稿（稿子助手生成，一键填充自动带入）", required=True),
          P("voodir", "dir", help="配音目录：没后期填 vo/、变速填 vo/fast、又规整填 vo/paced", required=True, label="配音目录"),
          P("out", "text", help="输出 timeline.json 路径", required=True),
-         P("wav", "file", "--wav", help="整条旁白 wav（如 vo/narration.wav）"),
+         P("wav", "file", "--wav", "vo/narration.wav", None, "整条旁白成品的输出路径（必填，脚本把拼好的旁白写到这里）", required=True),
          P("speech_gap", "flag", "--speech-gap", help="配合停顿规整：句后停顿按听到的空白算"),
          P("lead", "number", "--lead", "1.6", None, "片头留白秒"),
          P("tail", "number", "--tail", "3.0", None, "片尾留白秒"),
@@ -772,10 +773,8 @@ def autofill(step_id, cfg):
                 voodir = cand
         s["voodir"] = pout(voodir)
         s["out"] = pout("timeline.json")
-        for w in d["vo_wavs"]:
-            if Path(w).name == "narration.wav":
-                s["wav"] = w
-                break
+        # 成品输出路径：脚本会把拼好的旁白写到这里，必填，一键填充始终带出工程内路径
+        s["wav"] = pout("vo/narration.wav")
         # 做过停顿规整就勾上 speech-gap（停顿按听到的空白算）
         s["speech_gap"] = hasdir("vo/paced")
     elif step_id == "align":
@@ -826,6 +825,9 @@ def validate_run(step, params, cfg):
             errs.append(f"必填项「{key}」还没填")
             continue
         if spec["kind"] in ("file", "files_multi"):
+            # 最终时间轴的 wav 是「成品输出路径」，跑完才生成，不存在是正常的
+            if step["id"] == "timeline" and key == "wav":
+                continue
             for x in (v if isinstance(v, list) else [v]):
                 p = Path(resolve_input(x, cfg))
                 if not p.exists():
