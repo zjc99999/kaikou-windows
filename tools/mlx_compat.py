@@ -121,12 +121,23 @@ def _load_tts(model_id=None, device=None, dtype=None):
     dev = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
     dt = dtype or (torch.bfloat16 if dev.startswith("cuda") else torch.float32)
     model = Qwen3TTSModel.from_pretrained(mid, device_map=dev, dtype=dt)
-    # 兼容 voice.py 的 EXTRACT 调用：它传 1 维 numpy，不传 sr；原生方法要 (audio, sr)
+    # voice.py 用 model.extract_speaker_embedding（wrapper 上的属性）取声纹，传 1 维 numpy、
+    # 不传 sr，且随后用 np.array(..., dtype=np.float32) 直转；CUDA 张量 / bfloat16 都转不了。
+    # 注意：Qwen3-TTS 内部 create_voice_clone_prompt 调的是 core.extract_speaker_embedding
+    # （core = model.model），它需要 torch 张量并能 .to()，所以绝不能动 core 上的方法。
+    # 只给 wrapper 挂一个返回 float32 numpy 的 shim。
     core = model.model
     orig_extract = core.extract_speaker_embedding
-    core.extract_speaker_embedding = lambda audio, sr=24000: orig_extract(np.asarray(audio).reshape(-1), sr)
-    # mlx-audio 的 wrapper 有 .extract_speaker_embedding 吗？voice.py 从 load_model 返回的对象上取
-    model.extract_speaker_embedding = core.extract_speaker_embedding
+
+    def _extract(audio, sr=24000):
+        with torch.no_grad():
+            emb = orig_extract(np.asarray(audio).reshape(-1), sr)
+        if hasattr(emb, "detach"):
+            # numpy 不支持 bfloat16，必须先 .float() 再 .numpy()
+            return emb.detach().cpu().float().numpy()
+        return np.asarray(emb)
+
+    model.extract_speaker_embedding = _extract
     _TTS_CACHE[key] = model
     return model
 
