@@ -931,16 +931,66 @@ def build_args(step, params, cfg):
     return args
 
 
+def _listeners_on(port):
+    """找出占用本地端口的进程 PID（含 GUI 重启前遗留的旧服务）。psutil 不可用时返回空。"""
+    pids = set()
+    try:
+        import psutil
+        for c in psutil.net_connections(kind="inet"):
+            if c.status == psutil.CONN_LISTEN and c.laddr and c.laddr[1] == port and c.pid:
+                pids.add(c.pid)
+    except Exception:
+        pass
+    return pids
+
+
+def _free_port(port, keep_proc=None):
+    """杀掉占用端口的旧工具页服务——不能只信内存里的 SERVICES：GUI 重启后旧进程还在，
+    新服务绑不上端口，浏览器却连到旧的那个（表现为「打开的不是候选目录的声音」）。"""
+    try:
+        import psutil
+    except ImportError:
+        return
+    for pid in _listeners_on(port):
+        if keep_proc is not None and pid == keep_proc.pid:
+            continue
+        if pid == os.getpid():
+            continue
+        try:
+            p = psutil.Process(pid)
+            p.terminate()
+            try:
+                p.wait(timeout=2)
+            except Exception:
+                p.kill()
+        except Exception:
+            pass
+
+
 def start_service(cmd, cwd, env, name, port):
     with SLOCK:
         old = SERVICES.get(name)
         if old and old["proc"].poll() is None:
             old["proc"].terminate()
+        # 关键：连 GUI 重启前遗留、已不在 SERVICES 里的旧服务一起清掉
+        _free_port(port)
         proc = subprocess.Popen(
             cmd, cwd=str(cwd), env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        # 等新进程真正占上端口（最多 5 秒）；占不上就说明被别的进程抢了，报错而不是假装成功
+        deadline = time.time() + 5
+        while time.time() < deadline and proc.poll() is None:
+            if proc.pid in _listeners_on(port):
+                break
+            time.sleep(0.15)
+        else:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+            raise RuntimeError(f"工具页端口 {port} 启动失败：可能仍被旧进程占用，请重试一次")
         SERVICES[name] = {"proc": proc, "port": port, "start": time.time()}
     return f"http://127.0.0.1:{port}"
 
