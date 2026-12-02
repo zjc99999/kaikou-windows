@@ -158,11 +158,24 @@ def hear(y, sr):
     p.unlink(); return t
 
 
+def script_lines(text):
+    """稿子一行一句最好；整段写在一行时自动按句末标点拆开（录音页生成的稿子常见）。"""
+    out = []
+    for raw in text.splitlines():
+        l = raw.strip()
+        if not l or l.startswith(("#", "[")):
+            continue
+        if EN:
+            parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", l) if p.strip()]
+        else:
+            parts = [p.strip() for p in re.split(r"(?<=[。？！；])", l) if p.strip()]
+        out.extend(parts if len(parts) > 1 else [l])
+    return out
+
 SENTS = []
 if a.script:
-    for raw in Path(a.script).read_text("utf-8").splitlines():
-        l = raw.strip()
-        if l and not l.startswith(("#", "[")): SENTS.append({"j": len(SENTS), "text": l, "n": norm(l)})
+    for l in script_lines(Path(a.script).read_text("utf-8")):
+        SENTS.append({"j": len(SENTS), "text": l, "n": norm(l)})
 
 files, reads = [], []
 for fi, (p, free) in enumerate([(p, False) for p in a.read] + [(p, True) for p in a.free]):

@@ -98,7 +98,7 @@ ADVANCED_KEYS = {
 
 # 每一步「第一眼该做什么」的引导，跟着步骤一起下发到前端
 STEP_GUIDE = {
-    "ref_prep": "① 点「稿子助手」把整段文字拆成一句一行（如果只有整段稿）→ ② 点「一键填充」会自动勾选 ref/raw 里所有录音并填好对照稿 → ③ 点运行。输出目录填 ref。",
+    "ref_prep": "① 点「一键填充」自动勾选 ref/raw 里所有录音并填好对照稿 → ② 点运行。整段文字稿也能直接用（会自动按句末标点拆句），不必手动拆；输出目录填 ref。",
     "voice": "① 点「一键填充」（会自动找 ref.wav、ref/like/、稿子）→ ② 点运行。想让声音更像，把真录音放进 ref/like/ 后重新填充。",
     "timeline": "① 先做完「6c/6d 后期」得到 vo/narration.wav → ② 点「一键填充」→ ③ 运行。画面用《卡字》时才需要这一步。",
     "polyphone": "先看懂：expect 是 JSON 文件路径，不是把句子粘进来。不填也能跑。",
@@ -118,7 +118,7 @@ STEPS = [
      "desc": "去直流、高通、按需降噪/去混响、裁尾，产出干净的参考段和 like/。", "params": [
          P("reads", "files_multi", help="原始录音 wav（可多选）", required=True),
          P("out", "text", "--out", help="输出目录（ref/）", required=True),
-         P("script", "file", "--script", help="对照稿 txt（一句一行；整段文字请先把每句拆成一行，别选文件夹）"),
+         P("script", "file", "--script", help="对照稿 txt（整段文字也可，会自动拆句；别选文件夹）"),
          P("lang", "select", "--lang", "{{lang}}", ["zh", "en"], "语言"),
          P("rate", "number", "--rate", help="语速倍率"),
          P("lufs", "number", "--lufs", "-23.0", None, "目标响度"),
@@ -414,11 +414,9 @@ def validate_run(step, params, cfg):
             elif p.suffix.lower() not in (".txt", ".md"):
                 errs.append("对照稿必须是 .txt 文本文件，不能是 wav 或文件夹。")
             else:
+                # 整段文字稿无需拦截：ref_prep.py 会自动按句末标点拆句。
                 try:
-                    lines = [x.strip() for x in p.read_text("utf-8").splitlines() if x.strip()]
-                    long_lines = [x for x in lines if len(x) > 150 and "。" in x]
-                    if long_lines:
-                        errs.append("对照稿是整段文字（有超过 150 字的行）。请点上方「稿子助手 → 拆句并保存」，生成一句一行的稿子再跑。")
+                    p.read_text("utf-8")
                 except Exception as e:
                     errs.append(f"对照稿读不了：{e}")
         reads = params.get("reads") or []
