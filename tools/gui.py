@@ -616,11 +616,6 @@ def start_job(cmd, cwd, env, label):
 PATHLIKE_KEYS = {"out", "voodir", "dst", "report", "save_voice", "round"}
 
 
-# 这些参数即使等于界面默认值也必须显式传给脚本：脚本自身的 argparse 默认值和界面默认值
-# 不一样（lang：界面 zh，ref_prep.py/voice.py 默认 en）。省略会悄悄用错语言，正是踩过的坑。
-ALWAYS_EMIT_KEYS = {"lang"}
-
-
 def build_args(step, params, cfg):
     args = []
     for spec in step["params"]:
@@ -632,11 +627,10 @@ def build_args(step, params, cfg):
             continue
         if val is None or val == "" or val == []:
             continue
-        default = spec.get("default")
-        if isinstance(default, str) and default.startswith("{{") and default.endswith("}}"):
-            default = str(cfg.get(default[2:-2], ""))
-        if val == default and spec["flag"] and key not in ALWAYS_EMIT_KEYS:
-            continue
+        # 凡是带 flag 的参数一律显式传值，不要因为"界面值==默认值"就省略：
+        # 脚本 argparse 自己的默认值常常和界面/配置值不一致
+        # （lang：界面 zh、脚本默认 en；takes：配置 1、脚本默认 4），
+        # 省略会悄悄退回脚本默认值。踩过两个坑了，不再做这个"优化"。
         vals = val if isinstance(val, list) else [val]
         pathlike = spec["kind"] in ("file", "files_multi", "dir") or key in PATHLIKE_KEYS
         for x in vals:
