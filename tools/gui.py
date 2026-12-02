@@ -13,6 +13,7 @@ import argparse
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -67,6 +68,47 @@ CONFIG_FIELDS = [
 def P(key, kind="text", flag=None, default=None, options=None, help="", required=False):
     return {"key": key, "kind": kind, "flag": flag, "default": default,
             "options": options or [], "help": help, "required": required}
+
+
+# 表单里显示中文名，不再让用户猜 script / voodir 这些参数名
+PLABELS = {
+    "reads": "原始录音", "out": "输出目录", "script": "稿子 txt", "lang": "语言",
+    "rate": "语速倍率", "lufs": "目标响度", "wpe": "去混响", "ref": "参考段 wav",
+    "takes": "每句遍数", "hint": "听写提示词", "like": "对照真录音", "voiceprint": "声纹 wav",
+    "ref_tempo": "参考变速", "save_voice": "存 voice.json", "voice": "载入 voice.json",
+    "voiceprint_only": "只用声纹", "temperature": "采样温度", "chunk_words": "分块词数",
+    "fit_rate": "自动匹配语速", "voodir": "配音目录", "wav": "整条旁白 wav",
+    "lead": "片头留白", "tail": "片尾留白", "cps": "每秒字数", "wps": "每秒词数",
+    "whole": "整段对齐 wav", "pause_scale": "停顿缩放", "timeline": "timeline.json",
+    "expect": "期望读法 JSON", "margin": "报疑阈值", "lines": "只查这些句号",
+    "max_line": "单句最大字数", "max_breath": "单口气最大字数", "idioms": "成语表",
+    "tics": "口头禅表", "src": "输入 wav", "dst": "输出 wav", "tempo": "倍率",
+    "report": "报告路径", "head": "片头秒", "kind": "音效预设", "seed": "随机种子",
+    "round": "候选 wav 目录", "list": "录音清单 JSON",
+}
+
+# 高级参数收进折叠区，常用参数一眼看清
+ADVANCED_KEYS = {
+    "rate", "lufs", "wpe", "hint", "voiceprint", "ref_tempo", "save_voice", "voice",
+    "voiceprint_only", "temperature", "chunk_words", "fit_rate", "lead", "tail",
+    "cps", "wps", "whole", "pause_scale", "lines", "max_line", "max_breath",
+    "idioms", "tics", "head", "report", "seed", "expect", "list",
+}
+
+
+# 每一步「第一眼该做什么」的引导，跟着步骤一起下发到前端
+STEP_GUIDE = {
+    "ref_prep": "① 点「稿子助手」把整段文字拆成一句一行（如果只有整段稿）→ ② 点「一键填充」会自动勾选 ref/raw 里所有录音并填好对照稿 → ③ 点运行。输出目录填 ref。",
+    "voice": "① 点「一键填充」（会自动找 ref.wav、ref/like/、稿子）→ ② 点运行。想让声音更像，把真录音放进 ref/like/ 后重新填充。",
+    "timeline": "① 先做完「6c/6d 后期」得到 vo/narration.wav → ② 点「一键填充」→ ③ 运行。画面用《卡字》时才需要这一步。",
+    "polyphone": "先看懂：expect 是 JSON 文件路径，不是把句子粘进来。不填也能跑。",
+    "lint": "检查稿子是否像人话。直接填 script.txt 运行。",
+    "tempo": "输入一般是 vo/narration.wav；输出填 vo/final.wav。倍率 1.1 = 快 10%。",
+    "pace": "需要 timeline.json 才能规整停顿。",
+    "fx": "三种预设任选：canyon 空谷 / tape 老录音机 / water 水下。",
+    "audition": "候选目录填 vo/takes，点「打开工具页」在浏览器里盲听挑版本。",
+    "recorder": "点「打开工具页」，按清单逐条录。录完不用手动整理，下一步「参考清理」会自动发现 ref/raw。",
+}
 
 
 STEPS = [
@@ -240,6 +282,154 @@ def safe_path(raw, cfg):
 
 
 # ---------------------------------------------------------------------------
+# 帮用户把「不会填」变成「点一下」
+# ---------------------------------------------------------------------------
+def split_script_lines(text, lang="zh"):
+    """整段文字 -> 一句一行。保留 [段落] / {念法=>字幕} / 行尾 | 0.4 语法。"""
+    out = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("[") or line.startswith("{"):
+            out.append(line)
+            continue
+        parts = [p.strip() for p in re.split(r"(?<=[。？！；!?])\s*", line) if p.strip()]
+        out.extend(parts or [line])
+    return out
+
+
+def _rel(p, root):
+    try:
+        return str(Path(p).resolve().relative_to(root))
+    except ValueError:
+        return str(p)
+
+
+def discover(cfg):
+    """扫工作目录里已有的稿子/录音/产物，给出可一键填充的路径。"""
+    root = project_root(cfg)
+    d = {"scripts": [], "raw_wavs": [], "raw_txts": [], "like_wavs": [],
+         "ref_wavs": [], "vo_wavs": [], "vo_takes": [], "timelines": [], "dirs": []}
+    patterns = [
+        ("*.txt", "scripts"), ("ref/*.txt", "scripts"),
+        ("ref/raw/*.wav", "raw_wavs"), ("ref/raw/*.txt", "raw_txts"),
+        ("ref/like/*.wav", "like_wavs"), ("ref/*.wav", "ref_wavs"),
+        ("vo/*.wav", "vo_wavs"), ("vo/takes/*.wav", "vo_takes"),
+        ("timeline.json", "timelines"), ("vo/timeline.json", "timelines"),
+    ]
+    def script_rank(v):
+        n = Path(v).name.lower()
+        # 测试/临时文件排最后；正式稿子排最前
+        bad = n.startswith(("_test", "_probe", "test_", "tmp", "~"))
+        good = n in ("script.txt", "script_zh.txt", "script_en.txt") or n.startswith("script")
+        return (1 if bad else 0, 0 if good else 1, n)
+
+    for pat, key in patterns:
+        found = sorted(root.glob(pat), key=lambda x: script_rank(_rel(x, root)) if key == "scripts" else x.name.lower())
+        for p in found[:300]:
+            v = _rel(p, root)
+            if v not in d[key]:
+                d[key].append(v)
+    for name in ("ref", "ref/raw", "ref/like", "vo", "vo/takes"):
+        if (root / name).is_dir():
+            d["dirs"].append(name)
+    # 合并后统一排序：正式稿子优先，测试/临时文件沉底
+    d["scripts"] = sorted(d["scripts"], key=script_rank)
+    return d
+
+
+def autofill(step_id, cfg):
+    """按步骤给出建议参数；只填探测到的，不覆盖用户已有输入由前端决定。"""
+    d = discover(cfg)
+    first = lambda k: d[k][0] if d.get(k) else ""
+    s = {}
+    if step_id == "ref_prep":
+        if d["raw_wavs"]:
+            s["reads"] = d["raw_wavs"]
+        s["out"] = "ref"
+        sc = first("scripts")
+        if not sc and d["raw_txts"]:
+            sc = d["raw_txts"][0]
+        if sc:
+            s["script"] = sc
+    elif step_id == "voice":
+        if first("scripts"):
+            s["script"] = first("scripts")
+        s["out"] = "vo"
+        names = [Path(x).name for x in d["ref_wavs"]]
+        if "ref.wav" in names:
+            s["ref"] = "ref/ref.wav"
+        elif d["ref_wavs"]:
+            s["ref"] = d["ref_wavs"][0]
+        if "ref/like" in d["dirs"]:
+            s["like"] = "ref/like"
+    elif step_id == "timeline":
+        s["script"] = first("scripts")
+        s["voodir"] = "vo"
+        s["out"] = "timeline.json"
+        if "vo/narration.wav" in d["vo_wavs"]:
+            s["wav"] = "vo/narration.wav"
+    elif step_id == "polyphone":
+        s["timeline"] = first("timelines")
+        wav = next((x for x in d["vo_wavs"] if "narration" in x), "")
+        s["wav"] = wav or first("vo_wavs")
+    elif step_id == "lint":
+        s["script"] = first("scripts")
+    elif step_id in ("tempo", "pace", "fx"):
+        wav = next((x for x in d["vo_wavs"] if "narration" in x), "")
+        s["src"] = wav or first("vo_wavs")
+        s["dst"] = "vo/final.wav"
+    elif step_id == "audition":
+        s["round"] = "vo/takes" if "vo/takes" in d["dirs"] else ""
+    elif step_id == "recorder":
+        s["out"] = "ref/raw"
+    return s
+
+
+def validate_run(step, params, cfg):
+    """运行前拦截最常见的填错：必填缺失、选成文件夹、稿子没拆句。"""
+    errs = []
+    for spec in step["params"]:
+        if not spec.get("required"):
+            continue
+        key = spec["key"]
+        v = params.get(key)
+        if v is None or v == "" or v == []:
+            errs.append(f"必填项「{key}」还没填")
+            continue
+        if spec["kind"] in ("file", "files_multi"):
+            for x in (v if isinstance(v, list) else [v]):
+                p = Path(resolve_input(x, cfg))
+                if not p.exists():
+                    errs.append(f"「{key}」找不到：{x}")
+                elif spec["kind"] == "file" and p.is_dir():
+                    errs.append(f"「{key}」选成了文件夹，请选具体文件：{x}")
+    if step["id"] == "ref_prep":
+        sc = params.get("script")
+        if sc:
+            p = Path(resolve_input(sc, cfg))
+            if p.is_dir():
+                errs.append("对照稿选成了文件夹。请在上方「稿子助手」里选这个文件夹，自动拆句生成 txt。")
+            elif p.suffix.lower() not in (".txt", ".md"):
+                errs.append("对照稿必须是 .txt 文本文件，不能是 wav 或文件夹。")
+            else:
+                try:
+                    lines = [x.strip() for x in p.read_text("utf-8").splitlines() if x.strip()]
+                    long_lines = [x for x in lines if len(x) > 150 and "。" in x]
+                    if long_lines:
+                        errs.append("对照稿是整段文字（有超过 150 字的行）。请点上方「稿子助手 → 拆句并保存」，生成一句一行的稿子再跑。")
+                except Exception as e:
+                    errs.append(f"对照稿读不了：{e}")
+        reads = params.get("reads") or []
+        for x in (reads if isinstance(reads, list) else [reads]):
+            p = Path(resolve_input(x, cfg))
+            if p.is_file() and p.suffix.lower() not in (".wav", ".mp3", ".m4a", ".flac"):
+                errs.append(f"录音不是音频文件：{x}")
+    return errs
+
+
+# ---------------------------------------------------------------------------
 # 任务调度
 # ---------------------------------------------------------------------------
 JOB_SEQ = itertools.count(1)
@@ -375,8 +565,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._serve_static(path[len("/static/"):])
 
         if path == "/api/meta":
+            steps = []
+            for s in STEPS:
+                x = dict(s)
+                x["params"] = [dict(p, label=PLABELS.get(p["key"], p["key"]),
+                                    advanced=p["key"] in ADVANCED_KEYS)
+                               for p in s["params"]]
+                x["guide"] = STEP_GUIDE.get(s["id"], "")
+                steps.append(x)
             return self._json({"config": cfg, "config_fields": CONFIG_FIELDS,
-                               "steps": STEPS, "root": str(ROOT)})
+                               "steps": steps, "root": str(ROOT)})
+        if path == "/api/discover":
+            return self._json(discover(cfg))
+        if path == "/api/autofill":
+            step_id = q.get("step", [""])[0]
+            return self._json(autofill(step_id, cfg))
         if path == "/api/config":
             return self._json(cfg)
         if path == "/api/doctor":
@@ -458,12 +661,43 @@ class Handler(BaseHTTPRequestHandler):
             save_config(cfg)
             return self._json({"ok": True, "config": cfg})
 
+        if path == "/api/script/split":
+            body = self._body()
+            src = body.get("path") or ""
+            text = body.get("text")
+            sp = safe_path(src, cfg) if src else None
+            if not text and (sp is None or not sp.is_file()):
+                return self._json({"error": "请先选择一个 txt 稿子文件"}, 400)
+            if text is None:
+                try:
+                    text = sp.read_text("utf-8")
+                except Exception as e:
+                    return self._json({"error": f"读取失败：{e}"}, 400)
+            lines = split_script_lines(text, cfg.get("lang", "zh"))
+            out = body.get("out") or ""
+            if out:
+                op = safe_path(out, cfg)
+                if op is None:
+                    return self._json({"error": "保存路径越界"}, 400)
+                if op.suffix.lower() != ".txt":
+                    op = op.with_suffix(".txt")
+                op.parent.mkdir(parents=True, exist_ok=True)
+                op.write_text("\n".join(lines) + "\n", "utf-8")
+                saved = _rel(op, project_root(cfg))
+            else:
+                saved = ""
+            return self._json({"lines": lines, "count": len(lines),
+                               "saved": saved, "path": saved})
+
         if path == "/api/run":
             body = self._body()
             step = next((s for s in STEPS if s["id"] == body.get("step")), None)
             if not step:
                 return self._json({"error": "未知步骤"}, 400)
             params = body.get("params") or {}
+            errs = validate_run(step, params, cfg)
+            if errs:
+                return self._json({"error": "；".join(errs), "errors": errs}, 400)
             py = cfg.get("python") or sys.executable
             script = HERE / step["script"]
             cmd = [py]

@@ -9,13 +9,14 @@ let currentStep = null;
 let currentJob = null;
 let polling = null;
 let logAt = 0;
-let picker = { target: null, dir: null, multi: false, selected: [] };
+let picker = { target: null, kind: null, multi: false, selected: [] };
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
   const ct = r.headers.get('content-type') || '';
   if (ct.includes('json')) {
-    const j = await r.json();
+    let j;
+    try { j = await r.json(); } catch (e) { throw new Error('HTTP ' + r.status); }
     if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
     return j;
   }
@@ -25,6 +26,7 @@ async function api(path, opts) {
 function post(path, body) {
   return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 /* ---------- 导航 ---------- */
 function bindTabs() {
@@ -38,17 +40,17 @@ function bindTabs() {
 function fieldHTML(f, val) {
   const id = 'cfg_' + f.key;
   if (f.type === 'select') {
-    return `<div class="field"><label>${f.label}</label>
-      <select id="${id}">${f.options.map(o => `<option ${String(val) === o ? 'selected' : ''}>${o}</option>`).join('')}</select>
-      <div class="fh">${f.help}</div></div>`;
+    return `<div class="field"><label>${esc(f.label)}</label>
+      <select id="${id}">${f.options.map(o => `<option ${String(val) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
+      <div class="fh">${esc(f.help)}</div></div>`;
   }
   if (f.type === 'textarea') {
-    return `<div class="field"><label>${f.label}</label>
-      <textarea id="${id}">${val || ''}</textarea><div class="fh">${f.help}</div></div>`;
+    return `<div class="field"><label>${esc(f.label)}</label>
+      <textarea id="${id}">${esc(val || '')}</textarea><div class="fh">${esc(f.help)}</div></div>`;
   }
-  return `<div class="field"><label>${f.label}</label>
-    <input id="${id}" type="text" value="${val == null ? '' : String(val).replace(/"/g, '&quot;')}">
-    <div class="fh">${f.help}</div></div>`;
+  return `<div class="field"><label>${esc(f.label)}</label>
+    <input id="${id}" type="text" value="${esc(val == null ? '' : val)}">
+    <div class="fh">${esc(f.help)}</div></div>`;
 }
 function renderConfig() {
   $('#configFields').innerHTML = META.config_fields.map(f => fieldHTML(f, META.config[f.key])).join('');
@@ -56,7 +58,7 @@ function renderConfig() {
 }
 function renderCfgView() {
   $('#cfgView').innerHTML = META.config_fields.map(f =>
-    `<span class="badge">${f.label}: ${String(META.config[f.key] ?? '').slice(0, 60) || '（空）'}</span>`).join('');
+    `<span class="badge">${esc(f.label)}: ${esc(String(META.config[f.key] ?? '').slice(0, 60) || '（空）')}</span>`).join('');
 }
 async function saveConfig() {
   const cfg = {};
@@ -72,10 +74,10 @@ async function saveConfig() {
   } catch (e) { $('#cfgNote').textContent = '保存失败：' + e.message; }
 }
 
-/* ---------- 工作台 ---------- */
+/* ---------- 工作台：步骤列表 ---------- */
 function renderSteps() {
   $('#steplist').innerHTML = META.steps.map(s =>
-    `<button class="stepbtn ${s.id === (currentStep && currentStep.id) ? 'on' : ''}" data-id="${s.id}">${s.name}</button>`).join('');
+    `<button class="stepbtn ${s.id === (currentStep && currentStep.id) ? 'on' : ''}" data-id="${s.id}">${esc(s.name)}</button>`).join('');
   $$('.stepbtn').forEach(b => b.addEventListener('click', () => {
     currentStep = META.steps.find(s => s.id === b.dataset.id);
     renderSteps();
@@ -86,44 +88,119 @@ function renderSteps() {
 function inputHTML(p) {
   const id = 'p_' + p.key;
   const req = p.required ? '<span class="req">*</span>' : '';
-  const help = p.help ? `<div class="fh">${p.help}</div>` : '';
+  const help = p.help ? `<div class="fh">${esc(p.help)}</div>` : '';
   const pickBtn = (kind) => `<button class="btn picker-btn" data-key="${p.key}" data-kind="${kind}" data-multi="${p.kind === 'files_multi'}">浏览…</button>`;
+  let def = p.default;
+  if (typeof def === 'string' && def.startsWith('{{')) def = String(META.config[def.slice(2, -2)] ?? '');
+  const defVal = Array.isArray(def) ? def.join(', ') : (def == null ? '' : String(def));
+  const valAttr = (defVal && p.kind !== 'flag') ? ` value="${esc(defVal)}"` : '';
   let control;
   switch (p.kind) {
     case 'select':
-      control = `<select id="${id}">${p.options.map(o => `<option value="${o}">${o}</option>`).join('')}</select>`;
+      control = `<select id="${id}">${p.options.map(o => `<option value="${esc(o)}"${String(o) === defVal ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
       break;
     case 'flag':
-      control = `<label class="row"><input id="${id}" type="checkbox" style="width:auto"> 是</label>`;
+      control = `<label class="row"><input id="${id}" type="checkbox" style="width:auto"${def ? ' checked' : ''}> 是</label>`;
       break;
     case 'file':
-      control = `<div class="picker"><input id="${id}" type="text" placeholder="文件路径">${pickBtn('file')}</div>`;
+      control = `<div class="picker"><input id="${id}" type="text" placeholder="文件路径"${valAttr}>${pickBtn('file')}</div>`;
       break;
     case 'files_multi':
-      control = `<div class="picker"><input id="${id}" type="text" placeholder="多个文件，用英文逗号分隔">${pickBtn('file')}</div>`;
+      control = `<div class="picker"><input id="${id}" type="text" placeholder="可多选，或点浏览后「全选」"${valAttr}>${pickBtn('file')}</div>`;
       break;
     case 'number':
-      control = `<input id="${id}" type="number" step="any">`;
+      control = `<input id="${id}" type="number" step="any"${valAttr}>`;
       break;
     default:
-      control = `<input id="${id}" type="text">`;
+      control = `<input id="${id}" type="text"${valAttr}>`;
   }
-  // 默认值：{{cfgkey}} 从配置取
-  let def = p.default;
-  if (typeof def === 'string' && def.startsWith('{{')) def = String(META.config[def.slice(2, -2)] ?? '');
-  return `<div class="field"><label>${p.key} ${req}</label>${control}${help}</div>`;
+  return `<div class="field" data-advanced="${p.advanced ? '1' : '0'}"><label>${esc(p.label || p.key)} ${req}</label>${control}${help}</div>`;
 }
+
 function renderStep() {
   const s = currentStep;
   if (!s) return;
-  $('#stepName').innerHTML = s.name;
-  $('#stepDesc').textContent = s.desc;
-  $('#stepFields').innerHTML = s.params.length ? s.params.map(inputHTML).join('') : '<div class="hint">这个步骤不需要参数。</div>';
+  $('#stepName').innerHTML = esc(s.name);
+  $('#stepDesc').textContent = s.desc || '';
+  const guide = s.guide || '';
+  $('#stepGuide').style.display = guide ? '' : 'none';
+  $('#stepGuide').textContent = guide;
+
+  const basic = s.params.filter(p => !p.advanced);
+  const advanced = s.params.filter(p => p.advanced);
+  let html = '';
+  if (basic.length) html += basic.map(inputHTML).join('');
+  else if (!advanced.length) html = '<div class="hint">这个步骤不需要参数，直接点「运行」。</div>';
+  if (advanced.length) {
+    html += `<details class="adv"><summary>高级参数（${advanced.length} 项，一般不用动）</summary>
+      <div class="fields">${advanced.map(inputHTML).join('')}</div></details>`;
+  }
+  $('#stepFields').innerHTML = html;
+
   $$('.picker-btn').forEach(b => b.addEventListener('click', () => openPicker(b.dataset.key, b.dataset.kind, b.dataset.multi === 'true')));
   $('#btnOpenPage').style.display = s.page ? '' : 'none';
-  $('#runNote').textContent = s.page ? '这个步骤用工具页操作，点「打开工具页」' : '参数与原命令行一致';
+  $('#btnAutofill').style.display = s.params.length ? '' : 'none';
+  $('#btnScriptTool').style.display = (s.id === 'ref_prep' || s.id === 'voice' || s.id === 'lint' || s.id === 'timeline') ? '' : 'none';
+  setNote(s.page ? '这个步骤用工具页操作，点「打开工具页」' : '参数已按中文标注，看不懂的直接「一键填充」');
 }
 
+/* ---------- 一键填充 / 稿子助手 ---------- */
+function setValues(suggest) {
+  let n = 0;
+  for (const [k, v] of Object.entries(suggest)) {
+    const el = $('#p_' + k);
+    if (!el) continue;
+    if (Array.isArray(v)) {
+      el.value = v.join(', ');
+    } else {
+      if (el.type === 'checkbox') el.checked = !!v;
+      else el.value = v;
+    }
+    n++;
+  }
+  return n;
+}
+async function autofill() {
+  if (!currentStep) return;
+  try {
+    const r = await api('/api/autofill?step=' + encodeURIComponent(currentStep.id));
+    const keys = Object.keys(r);
+    if (!keys.length) { setNote('没有探测到可填充的文件。先去「录音页」录几条，或把稿子/录音放进工作目录。'); return; }
+    const n = setValues(r);
+    setNote(`已自动填好 ${n} 项（${keys.join('、')}）。有不对的可以手动改。`);
+  } catch (e) { setNote('填充失败：' + e.message); }
+}
+
+let scriptTool = { src: '', lines: [], out: '' };
+async function openScriptTool() {
+  $('#scriptModal').classList.add('on');
+  const cur = $('#p_script') && $('#p_script').value;
+  $('#scrSource').value = cur || '';
+  $('#scrResult').innerHTML = '<div class="hint">先选一个 .txt 稿子（可以是整段文字），点「拆句预览」。</div>';
+  $('#scrMsg').textContent = '';
+  scriptTool = { src: '', lines: [], out: '' };
+}
+function closeScriptTool() { $('#scriptModal').classList.remove('on'); }
+async function splitPreview(save) {
+  try {
+    const body = { path: $('#scrSource').value.trim() };
+    if (save) body.out = $('#scrOut').value.trim();
+    const r = await post('/api/script/split', body);
+    scriptTool.lines = r.lines;
+    scriptTool.out = r.path;
+    $('#scrCount').textContent = `拆成 ${r.count} 行`;
+    $('#scrResult').innerHTML = r.lines.map((l, i) => `<div class="scr-line"><span>${i + 1}</span>${esc(l)}</div>`).join('');
+    $('#scrMsg').textContent = save
+      ? `已保存为 ${r.path}。回到步骤，稿子框已自动填好。`
+      : '预览完成。确认无误后点「拆句并保存」，会生成一句一行的新 txt。';
+    if (save && r.path) {
+      const el = $('#p_script');
+      if (el) el.value = r.path;
+    }
+  } catch (e) { $('#scrMsg').textContent = '失败：' + e.message; }
+}
+
+/* ---------- 收集 / 运行 ---------- */
 function collectParams() {
   const out = {};
   for (const p of currentStep.params) {
@@ -137,19 +214,22 @@ function collectParams() {
   }
   return out;
 }
+function setNote(t) { $('#runNote').textContent = t; }
 
 async function runStep() {
   if (!currentStep) return;
-  for (const p of currentStep.params) {
-    if (!p.required) continue;
-    const el = $('#p_' + p.key);
-    if (!el || !String(el.value).trim()) { alert('请填写必填项：' + p.key); el && el.focus(); return; }
-  }
+  if (currentStep.page) { await openPage(); return; }
   try {
     const r = await post('/api/run', { step: currentStep.id, params: collectParams() });
     watchJob(r.job);
-    $('#runNote').textContent = '已提交，任务号 ' + r.job;
-  } catch (e) { $('#runNote').textContent = '启动失败：' + e.message; }
+    setNote('已提交，任务号 ' + r.job);
+    $('#runErr').style.display = 'none';
+  } catch (e) {
+    let msg = e.message;
+    setNote('启动失败');
+    $('#runErr').style.display = '';
+    $('#runErr').innerHTML = '<b>参数有问题，改一下再跑：</b><br>' + esc(msg).replace(/；/g, '<br>');
+  }
 }
 
 function watchJob(jid) {
@@ -166,7 +246,7 @@ function watchJob(jid) {
         j.lines.forEach(line => {
           const d = document.createElement('div');
           d.textContent = line;
-          if (/error|traceback|失败|exception/i.test(line)) d.className = 'err';
+          if (/error|traceback|失败|exception|assert/i.test(line)) d.className = 'err';
           else if (/done|完成|没有问题|VOICE LINES DONE/i.test(line)) d.className = 'ok';
           box.appendChild(d);
         });
@@ -178,6 +258,8 @@ function watchJob(jid) {
         const cls = j.status === 'done' ? 's-done' : 's-error';
         const txt = j.status === 'done' ? `完成（退出码 ${j.exit}）` : `失败（退出码 ${j.exit}）`;
         $('#jobStatus').innerHTML = `<span class="statusdot ${cls}"></span>${txt}`;
+        if (j.status === 'done') setNote('✅ 这一步完成了。看左边步骤列表，继续下一步。');
+        else setNote('❌ 这一步失败了。看下面红色日志找原因，常见原因在「使用说明 → 常见问题」。');
       }
     } catch (e) {
       $('#jobStatus').textContent = '日志拉取失败：' + e.message;
@@ -196,24 +278,27 @@ async function openPage() {
   try {
     const r = await post('/api/service', { step: currentStep.id, params: collectParams() });
     window.open(r.url, '_blank');
-    $('#runNote').textContent = '工具页已启动：' + r.url;
-  } catch (e) { $('#runNote').textContent = '启动失败：' + e.message; }
+    setNote('工具页已启动：' + r.url);
+  } catch (e) { setNote('启动失败：' + e.message); }
 }
 async function stopPage() {
   for (const page of ['recorder', 'audition']) {
     try { await post('/api/service/stop', { page }); } catch (e) {}
   }
-  $('#runNote').textContent = '已关闭工具页服务';
+  setNote('已关闭工具页服务');
 }
 
 /* ---------- 文件浏览器 ---------- */
+function paramLabel(key) {
+  for (const p of currentStep.params) if (p.key === key) return p.label || key;
+  return key;
+}
 function openPicker(key, kind, multi) {
   picker = { target: key, kind, multi, selected: [] };
-  $('#pickTitle').textContent = (kind === 'dir' ? '选择目录' : '选择文件') + ' · ' + key;
-  // 选文件时，「选择当前目录」会把文件夹塞进输入框，Windows 下 read_text 读目录报 PermissionError。
-  // 文件模式禁用它，只能双击具体文件；目录模式才允许选当前目录。
+  $('#pickTitle').textContent = (kind === 'dir' ? '选择目录' : '选择文件') + ' · ' + paramLabel(key);
   const chooseBtn = $('#pickChoose');
   chooseBtn.style.display = kind === 'dir' ? '' : 'none';
+  $('#pickSelectAll').style.display = multi ? '' : 'none';
   $('#picker').classList.add('on');
   browse('');
 }
@@ -224,15 +309,15 @@ async function browse(path) {
     $('#pickPath').value = r.path;
     $('#pickHere').textContent = r.path;
     $('#pickList').innerHTML = r.items.map(it =>
-      `<tr data-path="${it.path.replace(/"/g, '&quot;')}" data-dir="${it.dir}">
-        <td>${it.dir ? '📁' : '🎵'} ${it.name}</td>
+      `<tr data-path="${esc(it.path)}" data-dir="${it.dir}" data-name="${esc(it.name)}">
+        <td>${it.dir ? '📁' : (/\.(wav|mp3|m4a|flac)$/i.test(it.name) ? '🎵' : '📄')} ${esc(it.name)}</td>
         <td>${it.dir ? '目录' : (it.size / 1024).toFixed(1) + ' KB'}</td></tr>`).join('') || '<tr><td>（空目录）</td><td></td></tr>';
     $('#pickList').querySelectorAll('tr[data-path]').forEach(tr =>
       tr.addEventListener('dblclick', () => {
         if (tr.dataset.dir === 'true') browse(tr.dataset.path);
         else choose(tr.dataset.path);
       }));
-  } catch (e) { $('#pickList').innerHTML = `<tr><td>${e.message}</td><td></td></tr>`; }
+  } catch (e) { $('#pickList').innerHTML = `<tr><td>${esc(e.message)}</td><td></td></tr>`; }
 }
 function choose(path) {
   const input = $('#p_' + picker.target);
@@ -245,7 +330,14 @@ function choose(path) {
     closePicker();
   }
 }
-function closePicker() { $('#picker').classList.remove('on'); $('#pickChoose').style.display = ''; }
+function selectAllFiles() {
+  const input = $('#p_' + picker.target);
+  const files = Array.from($('#pickList').querySelectorAll('tr[data-dir="false"]')).map(tr => tr.dataset.path);
+  if (!files.length) { $('#pickMsg').textContent = '当前目录没有文件'; return; }
+  input.value = files.join(', ');
+  $('#pickMsg').textContent = `已选 ${files.length} 个文件`;
+}
+function closePicker() { $('#picker').classList.remove('on'); $('#pickChoose').style.display = ''; $('#pickSelectAll').style.display = 'none'; }
 
 /* ---------- 文档 ---------- */
 async function loadDoc() {
@@ -259,13 +351,12 @@ async function loadDoc() {
 /* ---------- 其它 ---------- */
 async function browseOutput() {
   const out = currentStep ? ($('#p_out') && $('#p_out').value) : '';
-  await (async () => {
-    $('#picker').classList.add('on');
-    picker = { target: null, kind: 'dir', multi: false, selected: [] };
-    $('#pickTitle').textContent = '输出目录';
-    $('#pickChoose').style.display = '';   // 目录模式允许选当前目录
-    await browse(out || '');
-  })();
+  $('#picker').classList.add('on');
+  picker = { target: null, kind: 'dir', multi: false, selected: [] };
+  $('#pickTitle').textContent = '输出目录（双击进入，点「选择当前目录」确认）';
+  $('#pickChoose').style.display = '';
+  $('#pickSelectAll').style.display = 'none';
+  await browse(out || '');
 }
 
 function bind() {
@@ -278,22 +369,49 @@ function bind() {
   $('#btnClearLog').addEventListener('click', () => { $('#log').textContent = ''; });
   $('#btnOutput').addEventListener('click', browseOutput);
   $('#btnLoadDoc').addEventListener('click', loadDoc);
-  $('#pickClose').addEventListener('click', closePicker);
+  $('#btnAutofill').addEventListener('click', autofill);
+  $('#btnScriptTool').addEventListener('click', openScriptTool);
+  $('#scrClose').addEventListener('click', closeScriptTool);
+  $('#scrPreview').addEventListener('click', () => splitPreview(false));
+  $('#scrSave').addEventListener('click', () => splitPreview(true));
+  $('#scrPick').addEventListener('click', async () => {
+    // 复用主浏览器：先关稿子助手，选完把路径写回来
+    closeScriptTool();
+    openPickerForScript();
+  });
+  $('#pickClose').addEventListener('click', () => { closePicker(); if (scriptPickerMode) { scriptPickerMode = false; openScriptTool(); } });
   $('#pickUp').addEventListener('click', () => browse($('#pickHere').textContent + '/..'));
   $('#pickPath').addEventListener('keydown', e => { if (e.key === 'Enter') browse($('#pickPath').value); });
-  $('#pickClear').addEventListener('click', () => { if (picker.target) $('#p_' + picker.target).value = ''; closePicker(); });
+  $('#pickClear').addEventListener('click', () => {
+    if (scriptPickerMode) { $('#scrSource').value = ''; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
+    if (picker.target) $('#p_' + picker.target).value = '';
+    closePicker();
+  });
   $('#pickChoose').addEventListener('click', () => {
     const d = $('#pickHere').textContent;
+    if (scriptPickerMode) { $('#scrSource').value = d; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
     if (picker.target) $('#p_' + picker.target).value = d;
     closePicker();
   });
+  $('#pickSelectAll').addEventListener('click', selectAllFiles);
+}
+
+let scriptPickerMode = false;
+function openPickerForScript() {
+  scriptPickerMode = true;
+  picker = { target: null, kind: 'file', multi: false, selected: [] };
+  $('#pickTitle').textContent = '选稿子 txt（整段文字也行）';
+  $('#pickChoose').style.display = 'none';
+  $('#pickSelectAll').style.display = 'none';
+  $('#picker').classList.add('on');
+  browse('');
 }
 
 (async function init() {
   bind();
   try {
     META = await api('/api/meta');
-    currentStep = META.steps[4] || META.steps[0]; // 默认落在「克隆配音」
+    currentStep = META.steps.find(s => s.id === 'ref_prep') || META.steps[0];
     renderConfig();
     renderSteps();
     renderStep();

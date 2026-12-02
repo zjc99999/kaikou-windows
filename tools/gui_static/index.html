@@ -71,6 +71,14 @@
   .kv{display:flex;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px}
   .kbd{background:#f3f4f6;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font:12px Consolas}
   .pill{display:inline-block;background:#eef2ff;color:#4338ca;border-radius:10px;padding:1px 8px;font-size:11px;margin-left:6px}
+  .guide{background:#fff8e6;border:1px solid #f5dfa6;border-left:4px solid #e0a800;border-radius:7px;padding:9px 12px;margin-bottom:13px;color:#7a5b00;font-size:13px;line-height:1.6}
+  .adv{margin-top:12px;border-top:1px dashed var(--line);padding-top:9px}
+  .adv summary{cursor:pointer;color:var(--muted);font-size:12.5px}
+  .adv .fields{margin-top:10px}
+  .errmsg{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:7px;padding:9px 12px;margin-top:10px;font-size:13px}
+  .scr-line{display:flex;gap:9px;padding:3px 0;border-bottom:1px dashed var(--line);font-size:13px}
+  .scr-line span{color:var(--muted);min-width:22px;text-align:right}
+  #scrResult{max-height:50vh;overflow:auto;background:#f8fafc;border:1px solid var(--line);border-radius:7px;padding:9px 12px;margin-top:9px}
 </style>
 </head>
 <body>
@@ -101,12 +109,16 @@
         <div class="panel">
           <h2 id="stepName">步骤</h2>
           <div class="desc" id="stepDesc"></div>
+          <div class="guide" id="stepGuide" style="display:none"></div>
           <div class="fields" id="stepFields"></div>
           <div class="row mt">
             <button class="btn primary" id="btnRun">运行</button>
             <button class="btn" id="btnOpenPage" style="display:none">打开工具页</button>
+            <button class="btn" id="btnAutofill">✨ 一键填充</button>
+            <button class="btn" id="btnScriptTool">📝 稿子助手</button>
             <span class="hint" id="runNote"></span>
           </div>
+          <div class="errmsg" id="runErr" style="display:none"></div>
         </div>
         <div class="panel">
           <h2>运行日志 <span class="hint" id="jobStatus"></span></h2>
@@ -137,14 +149,35 @@
   <!-- 使用说明 -->
   <section class="page" id="tab-help">
     <div class="panel">
-      <h2>三步开始</h2>
-      <p>1. 打开 <b>配置</b> 页，确认 Python 解释器、ComfyUI 根目录和三个模型路径。Windows 用 ComfyUI 内嵌 Python 即可，模型一般不用改。</p>
-      <p>2. 回到工作台，点 <b>环境检查</b>，看到「没有问题」再往下走。</p>
-      <p>3. 按顺序做：<span class="kbd">录音页</span> → <span class="kbd">参考清理</span> → <span class="kbd">盲听挑参考</span> → <span class="kbd">克隆配音</span> → <span class="kbd">挑句/改稿</span> → <span class="kbd">后期</span>。</p>
-      <p class="hint">每一步的详细规矩在下面的原版说明里。UI 只是把命令行参数摆成表单，参数含义与原脚本一致。</p>
+      <h2>🍀 跟着做就行（从零到一条旁白）</h2>
+      <div class="hint">每一步在工作台点开后，都有黄色「这一步怎么做」的提示，并带「✨ 一键填充」自动找好文件。你基本只需要点、改确认。</div>
+      <ol style="line-height:2">
+        <li><b>配置页</b>：确认 Python 和 ComfyUI 路径（本机已默认填好），点保存。<b>环境检查</b>点一下，看到「没有问题」再往下。</li>
+        <li><b>录音页</b>：点「打开工具页」，按清单逐条念。录完不用整理，文件自动进 ref/raw/。</li>
+        <li><b>稿子助手</b>：如果稿子是整段文字，在「参考清理」或「克隆配音」页点「📝 稿子助手」，粘贴或选 txt，拆句并保存成一句一行。</li>
+        <li><b>参考清理</b>：点「✨ 一键填充」（自动全选 ref/raw 录音、填好对照稿）→ 运行。产出干净的 ref.wav 和 like/。</li>
+        <li><b>盲听挑参考</b>（可选）：点「打开工具页」，在 ref/like 里挑最像的一段。</li>
+        <li><b>克隆配音</b>：点「一键填充」（自动填 ref.wav、稿子、like 目录）→ 运行。每句生成多遍到 vo/takes/。</li>
+        <li><b>盲听挑句</b>：打开盲听页从 vo/takes 挑出满意版本，合成 vo/narration.wav。</li>
+        <li><b>后期</b>：按需做变速/停顿规整/音效，得到 vo/final.wav。<b>逐字时间轴</b>和<b>多音字检查</b>只在画面要用《卡字》时才需要。</li>
+      </ol>
+      <p class="hint">高级参数都收在「高级参数」折叠区里，新手不用动。每个输入框都有中文标签和说明。</p>
     </div>
     <div class="panel">
-      <h2>原版文档</h2>
+      <h2>常见报错（都是踩过的坑）</h2>
+      <table class="files">
+        <tr><th>报错 / 现象</th><th>原因与解决</th></tr>
+        <tr><td>PermissionError: 'ref\\raw' / IsADirectoryError</td><td>对照稿或稿子选成了文件夹。请用「📝 稿子助手」把整段文字拆成一句一行的 txt，再选这个 txt 文件。</td></tr>
+        <tr><td>AssertionError: 没有找到 6.5 到 15 秒…的一段</td><td>原始录音里没有一段连着念对、时长 6.5–15 秒的。多录几遍、念慢点、句子之间别重来；或在参考清理里选更多录音。</td></tr>
+        <tr><td>「多音字检查」路径不存在</td><td>expect 要填一个 JSON 文件路径，不是把句子粘进去；不填也能跑。</td></tr>
+        <tr><td>对照稿读不懂 / 全是乱码</td><td>稿子必须是 UTF-8 的 .txt。整段文字请先点「稿子助手」拆句。</td></tr>
+        <tr><td>模型找不到 / 想连网</td><td>兼容层默认离线。要联网在配置页「额外环境变量」加 <code>HF_HUB_OFFLINE=0</code>；或把模型下到本地并填绝对路径。</td></tr>
+        <tr><td>盲听/录音页打不开</td><td>端口被占用（配置页可改），或点「关闭工具页」后重试。只监听 127.0.0.1，不出本机。</td></tr>
+        <tr><td>日志里 flash-attn / SoX 警告</td><td>无害。flash-attn 是可选加速；SoX 只影响 wav 提示，不影响检查。</td></tr>
+      </table>
+    </div>
+    <div class="panel">
+      <h2>原版文档（详细规矩）</h2>
       <div class="row">
         <select id="docSel" class="btn">
           <option value="tools/GUI_README.md">GUI_README.md · 控制台说明</option>
@@ -161,14 +194,6 @@
         <button class="btn" id="btnLoadDoc">打开文档</button>
       </div>
       <div class="doc mt" id="doc">（点「打开文档」查看。）</div>
-    </div>
-    <div class="panel">
-      <h2>常见问题</h2>
-      <p><b>日志里全是 flash-attn / SoX 警告？</b> 无害。flash-attn 只是加速可选；SoX 只影响 wav 生成提示，不影响后续检查。</p>
-      <p><b>「多音字检查」报错说路径不存在？</b> <code>--expect</code> 要填一个 JSON 文件路径，不是把句子直接粘进去；不填也能跑。</p>
-      <p><b>模型找不到 / 想连网？</b> 兼容层默认离线（HF_HUB_OFFLINE=1）。要在配置页「额外环境变量」里加一行 <code>HF_HUB_OFFLINE=0</code>，或把模型下载到本地并填绝对路径。</p>
-      <p><b>盲听/录音页打不开？</b> 看端口是否被占用（配置页可改），或点「关闭工具页」后重试。这些页只监听 127.0.0.1，数据不出本机。</p>
-      <p><b>能直播进度吗？</b> 工作台日志是实时刷新的，任务跑完会显示绿色（成功）或红色（失败）。</p>
     </div>
   </section>
 </div>
@@ -187,8 +212,30 @@
       <span id="pickHere"></span>
       <span>
         <button class="btn" id="pickClear">清空</button>
+        <button class="btn" id="pickSelectAll" style="display:none">全选本目录文件</button>
         <button class="btn primary" id="pickChoose">选择当前目录</button>
       </span>
+    </div>
+  </div>
+</div>
+
+<!-- 稿子助手：整段文字 -> 一句一行 -->
+<div class="modal" id="scriptModal">
+  <div class="box">
+    <div class="top"><b>📝 稿子助手 · 整段文字拆成一句一行</b><button class="btn" id="scrClose" style="margin-left:auto">关闭</button></div>
+    <div style="padding:14px 16px;overflow:auto">
+      <div class="hint">参考清理、克隆都要求稿子「一句一行」。整段文字粘进来或选个 txt，点拆句预览，确认后保存。</div>
+      <div class="row mt">
+        <input id="scrSource" type="text" placeholder="稿子 txt 路径（可点「选择文件」）" style="flex:1">
+        <button class="btn" id="scrPick">选择文件…</button>
+      </div>
+      <div class="row mt">
+        <input id="scrOut" type="text" value="ref/script.txt" placeholder="保存为（相对工作目录）" style="flex:1">
+        <button class="btn" id="scrPreview">拆句预览</button>
+        <button class="btn primary" id="scrSave">拆句并保存</button>
+      </div>
+      <div class="row mt"><span class="hint" id="scrCount"></span><span class="hint" id="scrMsg"></span></div>
+      <div id="scrResult"></div>
     </div>
   </div>
 </div>
