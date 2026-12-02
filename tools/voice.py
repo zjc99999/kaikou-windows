@@ -148,7 +148,10 @@ def trim(y, sr):
     hop = int(.01*sr)
     db = 20*np.log10(np.array([np.sqrt(np.mean(y[i:i+hop]**2)) for i in range(0, len(y)-hop, hop)])+1e-6)
     idx = np.where(db > max(db.max()-45, -55))[0]
-    return y[max(0, idx[0]*hop-int(.04*sr)):min(len(y), (idx[-1]+1)*hop+int(.08*sr))]
+    # 开头只留 8ms 余量：原来留 40ms，加上 Qwen 第一个字本身的弱起音，
+    # 听感就是"每句第一个字几乎听不到"。idx[0] 那一帧已经越过 -45dB，
+    # 前面那帧还是静音，所以 8ms 不会切进字、也不会有爆音。
+    return y[max(0, idx[0]*hop-int(.008*sr)):min(len(y), (idx[-1]+1)*hop+int(.08*sr))]
 
 
 def ending(y, sr):
