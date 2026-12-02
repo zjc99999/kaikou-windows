@@ -13,12 +13,13 @@
   qwen    (默认) Qwen3-TTS-1.7B-Base，24kHz，有原生声纹编码，已充分验证；
   voxcpm  VoxCPM2，48kHz，无原生声纹 → 用 24k MFCC 近似「像不像」；
   longcat LongCat-AudioDiT-3.5B-bf16，24kHz，无原生声纹 → 同样 MFCC 近似。
-三个引擎互斥加载（12G 显存放不下两个），切引擎自动 offload 上一个。
+   indextts IndexTTS-2，22.05kHz，无简单声纹 API → MFCC 近似，原生 22050 已重采样到 24k。
+四个引擎互斥加载（12G 显存放不下两个），切引擎自动 offload 上一个。
 
 所有模型路径默认指向 D:\\Ai\\ComfyUI_windows_portable\\ComfyUI\\models，离线运行。
 可用环境变量覆盖：KAIKOU_COMFY_ROOT / KAIKOU_TTS_ENGINE / KAIKOU_TTS_MODEL /
 KAIKOU_VOXCPM_MODEL / KAIKOU_LONGCAT_MODEL / KAIKOU_LONGCAT_TOKENIZER /
-KAIKOU_ALIGNER / KAIKOU_WHISPER。
+KAIKOU_INDEXTTS_MODEL / KAIKOU_ALIGNER / KAIKOU_WHISPER。
 """
 import os
 import sys
@@ -49,6 +50,12 @@ ENGINE = os.environ.get("KAIKOU_TTS_ENGINE", "qwen").strip().lower()
 VOX_MODEL = os.environ.get("KAIKOU_VOXCPM_MODEL", str(MODELS / "tts" / "VoxCPM" / "VoxCPM2"))
 LONGCAT_MODEL = os.environ.get("KAIKOU_LONGCAT_MODEL", str(MODELS / "audiodit" / "LongCat-AudioDiT-3.5B-bf16"))
 LONGCAT_TOK = os.environ.get("KAIKOU_LONGCAT_TOKENIZER", str(MODELS / "audiodit" / "umt5-base-tokenizer"))
+INDEX_MODEL = os.environ.get("KAIKOU_INDEXTTS_MODEL", str(MODELS / "IndexTTS-2"))
+# IndexTTS-2 的 Python 包只在 ComfyUI 自定义节点里（vendor）；导入时把 vendor 与 COMFY 根加入 sys.path。
+INDEX_VENDOR = str(COMFY / "custom_nodes" / "ComfyUI-Easy-IndexTTS2" / "indextts2" / "vendor")
+for _p0 in (INDEX_VENDOR, str(COMFY)):
+    if os.path.isdir(_p0) and _p0 not in sys.path:
+        sys.path.insert(0, _p0)
 # 两个引擎的 Python 包只在 ComfyUI 自定义节点目录里，不在 site-packages。
 VOX_SRC = str(COMFY / "custom_nodes" / "ComfyUI-VoxCPM" / "src")
 LONGCAT_SRC = str(COMFY / "custom_nodes" / "ComfyUI-LongCat-AudioDIT-TTS")
@@ -138,6 +145,12 @@ def _offload_current():
                         obj.to("cpu")
                     except Exception:
                         pass
+            _m = getattr(prev, "model", None)
+            if _m is not None and hasattr(_m, "clean"):
+                try:
+                    _m.clean()
+                except Exception:
+                    pass
             torch.cuda.empty_cache()
         except Exception:
             pass
@@ -169,6 +182,26 @@ class _LongCatWrap:
         self.model = model
         self.tok = tok
         self.extract_speaker_embedding = lambda audio, sr=24000: _mfcc_embedding(audio, sr)
+
+class _IndexWrap:
+    """IndexTTS-2 wrapper: voice.py 只用 .extract_speaker_embedding，用 MFCC 近似。"""
+    def __init__(self, model):
+        self.model = model
+        self.extract_speaker_embedding = lambda audio, sr=24000: _mfcc_embedding(audio, sr)
+
+def _load_indextts(device=None, dtype=None):
+    """从 vendor 导入 IndexTTS2 并加载本地模型（infer_v2.py 会 import comfy.utils，需 COMFY 根在 sys.path）。"""
+    import torch
+    for k in list(sys.modules.keys()):
+        if k == "indextts" or k.startswith("indextts."):
+            sys.modules.pop(k, None)
+    from indextts.infer_v2 import IndexTTS2
+    dev = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+    is_fp16 = bool(str(dev).startswith("cuda"))
+    tts = IndexTTS2(cfg_path=str(Path(INDEX_MODEL) / "config.yaml"),
+                    model_dir=INDEX_MODEL, is_fp16=is_fp16, device=str(dev),
+                    use_cuda_kernel=False)
+    return _IndexWrap(tts)
 
 
 def _load_qwen(device=None, dtype=None):
@@ -228,8 +261,8 @@ def _load_longcat():
 
 def _load_tts(model_id=None, device=None, dtype=None):
     """按 KAIKOU_TTS_ENGINE 分发；业务脚本传的 HF repo id 一律忽略，用本地模型。"""
-    if ENGINE not in ("qwen", "voxcpm", "longcat"):
-        raise ValueError(f"未知声音引擎 KAIKOU_TTS_ENGINE={ENGINE!r}（可选 qwen/voxcpm/longcat）")
+    if ENGINE not in ("qwen", "voxcpm", "longcat", "indextts"):
+        raise ValueError(f"未知声音引擎 KAIKOU_TTS_ENGINE={ENGINE!r}（可选 qwen/voxcpm/longcat/indextts）")
     # 互斥：切引擎先卸载上一个
     if _LOADED["engine"] not in (None, ENGINE):
         _offload_current()
@@ -239,8 +272,10 @@ def _load_tts(model_id=None, device=None, dtype=None):
         model = _load_qwen(device, dtype)
     elif ENGINE == "voxcpm":
         model = _load_voxcpm()
-    else:
+    elif ENGINE == "longcat":
         model = _load_longcat()
+    else:
+        model = _load_indextts(device, dtype)
     _LOADED["engine"] = ENGINE
     _LOADED["model"] = model
     print(f"[mlx_compat] 声音引擎={ENGINE} 已加载")
@@ -303,6 +338,42 @@ def _generate_audio(text, model, ref_audio, ref_text, lang_code, file_prefix, ve
         if sr != 24000:
             wav = librosa.resample(wav, orig_sr=sr, target_sr=24000)
         sf.write(p, wav, 24000, subtype="PCM_16")
+        return [p]
+
+    if ENGINE == "indextts":
+        # IndexTTS-2: infer(spk_audio_prompt, text, output_path=None) -> (22050, int16 [T,C])
+        import librosa
+        import soundfile as _sf
+        import tempfile as _tf
+        m = model.model
+        ref, rsr = _sf.read(str(ref_audio), dtype="float32", always_2d=True)
+        fd, tmpwav = _tf.mkstemp(suffix=".wav", prefix="idxref_")
+        os.close(fd)
+        try:
+            _sf.write(tmpwav, ref, rsr, subtype="PCM_16")
+            res = m.infer(spk_audio_prompt=tmpwav, text=text, output_path=None,
+                          verbose=False,
+                          max_text_tokens_per_sentence=int(samp.get("max_tokens_per_sentence", 120)))
+        finally:
+            try:
+                os.unlink(tmpwav)
+            except OSError:
+                pass
+        if isinstance(res, tuple):
+            sr, wav = res[0], res[1]
+        else:
+            sr, wav = 22050, res
+        wav = np.asarray(wav, dtype=np.float32)
+        if wav.ndim > 1:
+            wav = wav.mean(axis=1)
+        if np.abs(wav).max() > 1.5:
+            wav = wav / 32768.0
+        wav = wav.reshape(-1)
+        if int(sr) != 24000:
+            wav = librosa.resample(wav, orig_sr=int(sr), target_sr=24000)
+        sf.write(p, np.asarray(wav, dtype=np.float32), 24000, subtype="PCM_16")
+        import torch
+        torch.cuda.empty_cache()
         return [p]
 
     # LongCat：走 forward，duration 是 latent 帧数（含 prompt）。

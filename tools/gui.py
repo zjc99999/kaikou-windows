@@ -35,6 +35,7 @@ DEFAULT_CONFIG = {
     "voxcpm_model": "",
     "longcat_model": "",
     "longcat_tokenizer": "",
+    "indextts_model": "",
     "aligner": "",
     "whisper": "",
     "lang": "zh",
@@ -53,8 +54,8 @@ CONFIG_FIELDS = [
     {"key": "comfy_root", "label": "ComfyUI 根目录", "type": "text", "pathkind": "dir",
      "help": "模型默认从 <此目录>/models 读取；兼容层用它做 KAIKOU_COMFY_ROOT。"},
     {"key": "tts_engine", "label": "声音引擎", "type": "select",
-     "options": ["qwen", "voxcpm", "longcat"],
-     "help": "qwen=Qwen3-TTS（已充分验证，推荐）；voxcpm=VoxCPM2、longcat=LongCat-AudioDiT 3.5B（已接接口，保真度未与原版逐一比对）。目录结构是 projects/<工程>/<引擎>/：一个工程一份文字稿，下面每个引擎各有自己的产物，切换引擎=同一工程里换一层，工程保持激活，方便同一稿子多引擎对比。"},
+     "options": ["qwen", "voxcpm", "longcat", "indextts"],
+     "help": "qwen=Qwen3-TTS（已充分验证，推荐）；voxcpm=VoxCPM2、longcat=LongCat-AudioDiT 3.5B、indextts=IndexTTS-2（都已接接口，保真度未与原版逐一比对）。目录结构是 projects/<工程>/<引擎>/：一个工程一份文字稿，下面每个引擎各有自己的产物，切换引擎=同一工程里换一层，工程保持激活，方便同一稿子多引擎对比。"},
     {"key": "tts_model", "label": "Qwen3-TTS 模型路径", "type": "text", "pathkind": "dir",
      "help": "tts_engine=qwen 时用。留空则 models/Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-Base。"},
     {"key": "voxcpm_model", "label": "VoxCPM 模型路径", "type": "text", "pathkind": "dir",
@@ -63,6 +64,8 @@ CONFIG_FIELDS = [
      "help": "tts_engine=longcat 时用。留空则 models/audiodit/LongCat-AudioDiT-3.5B-bf16。"},
     {"key": "longcat_tokenizer", "label": "LongCat 文本编码器路径", "type": "text", "pathkind": "dir",
      "help": "tts_engine=longcat 时用。留空则 models/audiodit/umt5-base-tokenizer。"},
+     {"key": "indextts_model", "label": "IndexTTS-2 模型路径", "type": "text", "pathkind": "dir",
+      "help": "tts_engine=indextts 时用。留空则 models/IndexTTS-2。原生 22.05kHz 已自动降到 24k。"},
     {"key": "aligner", "label": "ForcedAligner 模型路径", "type": "text", "pathkind": "dir",
      "help": "留空则用 models/Qwen3-ASR/Qwen3-ForcedAligner-0.6B。"},
     {"key": "whisper", "label": "Whisper 模型路径 (.pt)", "type": "text", "pathkind": "file",
@@ -116,11 +119,12 @@ FIELD_HINTS = {
     # 配置
     "python": ("file", r"D:\Ai\ComfyUI_windows_portable\python_embeded\python.exe"),
     "comfy_root": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI"),
-    "tts_engine": (None, "qwen（推荐）/ voxcpm / longcat"),
+    "tts_engine": (None, "qwen（推荐）/ voxcpm / longcat / indextts"),
     "tts_model": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\Qwen3-TTS\Qwen3-TTS-12Hz-1.7B-Base"),
     "voxcpm_model": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\tts\VoxCPM\VoxCPM2"),
     "longcat_model": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\audiodit\LongCat-AudioDiT-3.5B-bf16"),
     "longcat_tokenizer": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\audiodit\umt5-base-tokenizer"),
+    "indextts_model": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\IndexTTS-2"),
     "aligner": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\Qwen3-ASR\Qwen3-ForcedAligner-0.6B"),
     "whisper": ("file", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\stt\whisper\large-v3.pt"),
     "project_dir": ("dir", r"D:\Projects\dsh\kaikou"),
@@ -245,7 +249,7 @@ STEP_WHY = {
 
 # 本机 PyTorch 兼容层与原版实测的差距，如实告诉用户（原版是 Apple MLX 上的三模型对比）。
 STEP_FIDELITY = {
-    "voice": "三引擎都已接好接口、能在本机生成音频。①qwen：Qwen3-TTS-1.7B-Base，与原版同款同权重、充分验证，推荐；②voxcpm：本机是 VoxCPM2（原版是 1.5），原生 48k 已自动降到 24k 接入全链路，声纹对照用 MFCC 近似，未做保真对比；③longcat：本机是 3.5B（原版 1B），生成很慢（约 1 分钟/句），声纹用 MFCC 近似、未做保真对比。切换引擎后请删掉 vo/cache/ 让旧缓存失效，三个引擎不要同时期望常驻显存（会互斥卸载）。",
+    "voice": "三引擎都已接好接口、能在本机生成音频。①qwen：Qwen3-TTS-1.7B-Base，与原版同款同权重、充分验证，推荐；②voxcpm：本机是 VoxCPM2（原版是 1.5），原生 48k 已自动降到 24k 接入全链路，声纹对照用 MFCC 近似，未做保真对比；③longcat：本机是 3.5B（原版 1B），生成很慢（约 1 分钟/句），声纹用 MFCC 近似、未做保真对比；④indextts：IndexTTS-2，原生 22.05kHz 已自动降到 24k，声纹用 MFCC 近似、未做保真对比。切换引擎后请删掉 vo/cache/ 让旧缓存失效，四个引擎不要同时期望常驻显存（会互斥卸载）。",
     "ref_prep": "本机 Whisper 用的是 large-v3（非原版 turbo），识别吻合度判定更保守；语言现在按稿子自动判定，不会再出现中文稿配 en 识别的假成功。",
     "timeline": "本机用 Qwen3-ForcedAligner-0.6B 官方 PyTorch 版对齐，与原版 MLX 版是同一模型，结果应一致。",
 }
@@ -383,6 +387,7 @@ def run_env(cfg):
                      ("KAIKOU_VOXCPM_MODEL", cfg.get("voxcpm_model")),
                      ("KAIKOU_LONGCAT_MODEL", cfg.get("longcat_model")),
                      ("KAIKOU_LONGCAT_TOKENIZER", cfg.get("longcat_tokenizer")),
+                     ("KAIKOU_INDEXTTS_MODEL", cfg.get("indextts_model")),
                      ("KAIKOU_ALIGNER", cfg.get("aligner")),
                      ("KAIKOU_WHISPER", cfg.get("whisper"))]:
         if val:
@@ -437,7 +442,7 @@ def safe_path(raw, cfg):
 # ---------------------------------------------------------------------------
 # 工程（项目）管理：第一层是工程名，工程内再按声音引擎分层，方便同一稿子多引擎对比
 #   projects/<工程>/script.txt                  （文字稿，全引擎共用）
-#   projects/<工程>/<qwen|voxcpm|longcat>/vo/…  （各引擎自己的产物）
+#   projects/<工程>/<qwen|voxcpm|longcat|indextts>/vo/…  （各引擎自己的产物）
 # 参考声音 ref/ 全局固定，不随工程/引擎切换。兼容旧格式 projects/<工程>/ 与
 # projects/<引擎>/<工程>/，老工程不会被读丢。
 # ---------------------------------------------------------------------------
@@ -522,7 +527,7 @@ def _valid_project_name(name):
 def project_list(cfg):
     """列出所有工程（第一层 projects/<工程>/），并标出每个工程已建了哪些引擎子目录。"""
     all_root = projects_root(cfg)
-    known = ("qwen", "voxcpm", "longcat")
+    known = ("qwen", "voxcpm", "longcat", "indextts")
     cur_eng = engine_name(cfg)
     active = cfg.get("active_project", "") or ""
     stale, stale_in = "", []
@@ -617,7 +622,7 @@ def activate_project(cfg, name):
         if not ok:
             return None, err
         if not (projects_root(cfg) / name).is_dir() and not any(
-                (projects_root(cfg) / e / name).is_dir() for e in ("qwen", "voxcpm", "longcat")):
+                (projects_root(cfg) / e / name).is_dir() for e in ("qwen", "voxcpm", "longcat", "indextts")):
             return None, f"找不到工程「{name}」"
     cfg["active_project"] = name
     ensure_engine_dirs(cfg)
