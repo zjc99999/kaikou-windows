@@ -224,10 +224,16 @@
       <button class="btn" id="pickClose">关闭</button>
     </div>
     <div class="drives" id="pickDrives"></div>
+    <div id="pickNewFolderBox" style="display:none;padding:8px;border-bottom:1px solid #ddd;background:#f7fafc">
+      <input id="pickNewName" placeholder="输入新文件夹名（在当前目录下创建）" style="width:60%">
+      <button class="btn primary" id="pickNewOk">创建</button>
+      <button class="btn" id="pickNewCancel">取消</button>
+    </div>
     <table class="files list" id="pickList"><tbody></tbody></table>
     <div class="foot">
       <span id="pickHere"></span>
       <span>
+        <button class="btn" id="pickNewFolder">＋ 新建文件夹</button>
         <button class="btn" id="pickClear">清空</button>
         <button class="btn" id="pickSelectAll" style="display:none">全选本目录文件</button>
         <button class="btn primary" id="pickChoose">确定</button>

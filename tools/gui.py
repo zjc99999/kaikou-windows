@@ -822,6 +822,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"lines": lines, "count": len(lines),
                                "saved": saved, "path": saved})
 
+        if path == "/api/mkdir":
+            # 文件浏览器里新建文件夹：在当前浏览目录下建一个子目录，建完刷新列表
+            body = self._body()
+            parent = body.get("parent") or ""
+            name = (body.get("name") or "").strip()
+            base = safe_path(parent, cfg) if parent else project_root(cfg)
+            if base is None or not base.exists() or not base.is_dir():
+                return self._json({"error": "当前目录不存在"}, 400)
+            if not name or name in (".", "..") or "/" in name or "\\" in name:
+                return self._json({"error": "文件夹名不合法（不能含 / 或 \\）"}, 400)
+            target = base / name
+            if target.exists():
+                return self._json({"error": "同名文件或文件夹已存在"}, 400)
+            try:
+                target.mkdir()
+            except Exception as e:
+                return self._json({"error": f"创建失败：{e}"}, 400)
+            return self._json({"ok": True, "path": str(target)})
+
         if path == "/api/run":
             body = self._body()
             step = next((s for s in STEPS if s["id"] == body.get("step")), None)

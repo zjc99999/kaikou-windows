@@ -438,6 +438,7 @@ function applySelection() {
 function closePicker() {
   $('#picker').classList.remove('on');
   $('#pickSelectAll').style.display = 'none';
+  $('#pickNewFolderBox').style.display = 'none';
   $('#pickMsg').textContent = '';
 }
 
@@ -507,6 +508,28 @@ function bind() {
     closePicker();
   });
   $('#pickSelectAll').addEventListener('click', selectAllFiles);
+  $('#pickNewFolder').addEventListener('click', () => toggleNewFolder(true));
+  $('#pickNewCancel').addEventListener('click', () => toggleNewFolder(false));
+  $('#pickNewOk').addEventListener('click', confirmNewFolder);
+  $('#pickNewName').addEventListener('keydown', e => { if (e.key === 'Enter') confirmNewFolder(); });
+}
+
+/* 在当前浏览目录新建文件夹：内联输入框，不依赖原生 prompt */
+function toggleNewFolder(show) {
+  $('#pickNewFolderBox').style.display = show ? '' : 'none';
+  if (show) { $('#pickNewName').value = ''; $('#pickNewName').focus(); }
+}
+async function confirmNewFolder() {
+  const dir = $('#pickHere').textContent;
+  const name = $('#pickNewName').value.trim();
+  if (!dir) { $('#pickMsg').textContent = '先进入一个目录再新建'; return; }
+  if (!name) { $('#pickMsg').textContent = '请输入文件夹名'; $('#pickNewName').focus(); return; }
+  try {
+    const r = await post('/api/mkdir', { parent: dir, name });
+    toggleNewFolder(false);
+    $('#pickMsg').textContent = '已新建：' + r.path;
+    await browse(r.path);   // 建完进入新目录
+  } catch (e) { $('#pickMsg').textContent = '新建失败：' + e.message; }
 }
 
 let scriptPickerMode = false;
