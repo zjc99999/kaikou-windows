@@ -159,7 +159,9 @@ FIELD_OVERRIDES = {
     ("voice", "out"): ("dir", "vo（输出目录：takes/ / lines/ / cache/ 放这里）"),
     ("recorder", "out"): ("dir", "ref/raw（录音输出目录）"),
     ("polyphone", "out"): ("dir", "polyphone（输出目录）"),
-    ("timeline", "out"): ("file", "timeline.json（输出文件）"),
+    ("timeline", "out"): ("file", "timeline.json（最终时间轴输出文件）"),
+    ("align", "out"): ("file", "vo/fast/tl_align.json（对齐结果，给停顿规整用）"),
+    ("align", "voodir"): ("dir", "vo/fast（变速后的配音目录，里面要有 lines/）"),
     ("fx", "dst"): ("file", "vo/narration_fx.wav（输出 wav 文件）"),
     ("tempo", "src"): ("dir", "vo（配音目录，里面要有 lines/）"),
     ("tempo", "dst"): ("dir", "vo/fast（输出配音目录，脚本自动新建）"),
@@ -183,18 +185,20 @@ ADVANCED_KEYS = {
 }
 
 
-# 每一步「第一眼该做什么」的引导，跟着步骤一起下发到前端
+# 步骤编号：主线 1→8，最后一个「最终时间轴」是交付前的收口；工具/可选步骤用 · 前缀（不计序号）。
+# 编号即依赖顺序：克隆→挑句→(改稿)→(变速→对齐→停顿)→最终时间轴→(多音字/音效)→交付。
 STEP_GUIDE = {
+    "recorder": "① 点「打开工具页」，按清单逐条录，实时看底噪和信噪比 → ② 录完不用手动整理，下一步「参考清理」会自动发现 ref/raw。",
     "ref_prep": "① 点「一键填充」：只挑「照稿念」的 S 系列录音填入「照稿录音」，R1 房间声 / V 对照句 / F 随便说不进这一栏（F 会单独放进「没稿子的录音」）→ ② 核对对照稿 → ③ 点运行。整段文字稿也能直接用（自动拆句）；输出目录填 ref。只产出「参考条数」个参考段（默认 3，且文字互不重复），其余念对的句子放进 like/ 当对照。",
     "voice": "① 点「一键填充」（会自动找 ref.wav、ref/like/、稿子）→ ② 点运行。想让声音更像，把真录音放进 ref/like/ 后重新填充。",
-    "timeline": "① 先做完「6c/6d 后期」得到 vo/narration.wav → ② 点「一键填充」→ ③ 运行。画面用《卡字》时才需要这一步。",
-    "polyphone": "先看懂：expect 是 JSON 文件路径，不是把句子粘进来。不填也能跑。",
-    "lint": "检查稿子是否像人话。直接填 script.txt 运行。",
-    "tempo": "①「输入配音目录」选 vo/（里面要有 lines/ 子目录，是「克隆配音」的产物）→ ②「输出配音目录」填 vo/fast（脚本自动新建）→ ③ 倍率 1.1 = 快 10%。注意：这里填的是目录，不是 wav 文件！填 wav 会被当成目录建出空文件夹。变速后要重新跑「6a 时间轴」指向 vo/fast 才能拼出整条旁白。",
-    "pace": "输入配音目录（如 vo/fast，需先跑过 6a 时间轴生成 align/）→ 输出填 vo/paced。同样填的是目录，不是 wav。",
-    "fx": "三种预设任选：canyon 空谷 / tape 老录音机 / water 水下。",
-    "audition": "候选目录填 vo/takes，点「打开工具页」在浏览器里盲听挑版本。",
-    "recorder": "点「打开工具页」，按清单逐条录。录完不用手动整理，下一步「参考清理」会自动发现 ref/raw。",
+    "lint": "检查稿子是否像人话。直接填 script.txt 运行。AI 味不只在声音里，也在文字里。",
+    "audition": "候选目录填 vo/takes，点「打开工具页」在浏览器里盲听挑版本——先挑念对的，再挑最像你的。",
+    "tempo": "【可选·变速】①「输入配音目录」选 vo/（里面要有 lines/ 子目录，是「克隆配音」的产物）→ ②「输出配音目录」填 vo/fast（脚本自动新建）→ ③ 倍率 1.1 = 快 10%。注意：这里填的是目录，不是 wav 文件！填 wav 会被当成目录建出空文件夹。变速后 vocals 时长变了，要接着跑「对齐时间轴」再跑「最终时间轴」。",
+    "align": "【配合变速/停顿】这一步给「变速后」的句子重新对齐，生成 align/ 给「停顿规整」用。输入配音目录填 vo/fast，输出 timeline.json 填 vo/fast/tl_align.json，勾上 speech-gap。不做变速/停顿的话可跳过。",
+    "pace": "【可选·停顿规整】输入配音目录填 vo/fast（必须先跑过「对齐时间轴」生成 align/）→ 输出填 vo/paced。同样填的是目录，不是 wav。规整完再跑「最终时间轴」拼出整条旁白。",
+    "timeline": "【最终·组装】把挑好的句子拼成一条整条旁白，并给每个字标上时间。输入配音目录：没做后期填 vo/；做了变速填 vo/fast；又做了停顿规整填 vo/paced。整条旁白 wav 填 vo/narration.wav（一键填充会带出）。点运行即产出 timeline.json + 整条旁白——到这一步旁白就能用了。",
+    "polyphone": "【可选·质检】用 Whisper 给多音字逐处打分，标出可疑读音让你复核（ASR 回听会「按上下文猜对字」，抓不到这类错）。输入是「最终时间轴」产出的 timeline.json 和那条整条旁白 wav。expect 是 JSON 文件路径，不是把句子粘进来；不填也能跑。",
+    "fx": "【可选·音效】三种预设任选：canyon 空谷 / tape 老录音机 / water 水下。输入是整条旁白 wav，输出是加过音效的 wav。",
 }
 
 # 每一步背后的「为什么」——把原理讲给新手听，避免只会点按钮却不知道在干嘛。
@@ -202,15 +206,15 @@ STEP_WHY = {
     "doctor": "先把环境查清楚，免得跑到一半才缺包、缺模型。Windows 用的是 ComfyUI 那套 Python + 兼容层，不是原版 MLX。",
     "recorder": "克隆声音本质是「拿一小段你的真声当模板」。这一段录得干净、自然，后面像不像全靠它。所以要录房间底噪、分场景多念几遍。",
     "ref_prep": "原始录音不能直接当模板：有底噪、有停顿、有念错的句子。这一步用 Whisper 找出「连着念对、6.5–15 秒」的一段当参考 ref.wav（它的文字 ref.txt 必须一字不差，否则会克隆出错误的字音），其余句子切成 like/ 当「像不像你」的对照。语言按稿子自动判定，吻合度太低会直接失败，不会给你一个废参考。",
-    "voice": "逐句生成、每句多遍，是因为 TTS 每遍的读音和语气都不一样。挑句子时先挑「念对了」（没有错字、多音字），再挑「像你」（拿 like/ 比对声纹），最后挑「音高协调」。原版实测三个模型的声纹相似度都在 0.96–0.99，区分不出好坏，所以一定要用耳朵盲听，别只看数字。",
+    "voice": "逐句生成、每句多遍，是因为 TTS 每遍的读音和语气都不一样。挑句子时先挑「念对了」（没有错字、多音字），再挑「像你」（拿 like/ 比对声纹），最后挑「音高协调」。原版实测三个模型的声纹相似度都在 0.96–0.99，区分不出好坏，所以一定要用耳朵盲听，别只看数字。这一步只产出 vo/lines/ 的逐句定稿，还不是整条旁白。",
     "audition": "盲听是为了不被「先看编号」带偏。把几遍打乱顺序只听声音，才是真正挑出最自然、最像你的那句。",
-    "lint": "AI 味不只在声音里，也在文字里。这一步按人话规矩查稿子（句长、成语、语气词、AI 腔），先让稿子像人话，再让声音像人。",
-    "timeline": "如果画面要用《卡字》做逐字同步，就要一个「每个字/词在几秒出现」的时间轴。用 ForcedAligner 把配音对齐到稿子，产出 timeline.json。",
-    "polyphone": "中文多音字（如「行」「重」）TTS 常念错。这一步用 Whisper 给几种读法打分，标出可疑处让你复核。注意 expect 是 JSON 文件路径，不是句子本身。",
-    "tempo": "语速差一点，用变速不变调微调（不改音高），比重新生成整段更省事。倍率 1.1 = 快 10%。",
-    "pace": "按 timeline.json 把停顿规整到合理长度，避免有的地方喘不过气、有的地方拖太长。",
-    "fx": "按需加一点环境音效（空谷回声 / 老录音机 / 水下），让旁白有场景感。可选，不是必须。",
-    "final": "把挑好的句子拼成一条完整旁白 vo/narration.wav，后面所有后期都基于它。",
+    "lint": "AI 味不只在声音里，也在文字里。这一步按人话规矩查稿子（句长、成语、语气词、AI 腔），先让稿子像人话，再让声音像人。发现稿子的毛病要趁早改——不然配完了再改，得重配。",
+    "tempo": "语速差一点，用变速不变调微调（不改音高），比重新生成整段更省事——重新生成可能就把好不容易念对的那遍弄丢了。倍率 1.1 = 快 10%。变速改了每句时长，所以后面的时间轴要重算。",
+    "align": "变速后每句的长短变了，原来对齐出来的字时间就不准了。「停顿规整」要靠每个字的时间去量句内逗号、句尾该停多久，所以必须先用这一步给变速后的句子重新对齐，产出 align/ 给它用。不做变速/停顿就不需要它。",
+    "pace": "配音模型每句开头结尾自带的静音长短不一，逗号有时一口气念过去、有时拖很久。这一步只动静音不动念出来的声音：按对齐到的字时间，把句内标点和句首句尾的空白修到该有的长度。规整完还是逐句，要再跑「最终时间轴」才拼成整条。",
+    "timeline": "这是收口步骤：把 vo/lines/（或 vo/fast、vo/paced）里的逐句按稿子和停顿拼成一条完整旁白 vo/narration.wav，同时用 ForcedAligner 给每个字/词标上起止时间，产出 timeline.json（《卡字》做逐字画面同步就靠它）。所以它是「时间轴 + 整条旁白」一起产出的：没做后期时跑一次就能交付；做了变速/停顿后时长变了，要等全部后期做完再跑最后一次，旧的那次就作废了。",
+    "polyphone": "中文多音字（如「行」「重」）TTS 常念错。麻烦的是普通 ASR 回听会「按上下文猜对字」，比对文字看不出念错。这一步用 Whisper 给几种读法逐一打分，把可疑处缩小到几处让你用耳朵复核——它只是辅助，误报不少，也可能漏，写稿时避开多音字更稳。注意 expect 是 JSON 文件路径，不是句子本身。",
+    "fx": "按需加一点环境音效（空谷回声 / 老录音机 / 水下），让旁白有场景感。可选，不是必须；加了之后交付的是音效版，原声版仍保留。",
 }
 
 # 本机 PyTorch 兼容层与原版实测的差距，如实告诉用户（原版是 Apple MLX 上的三模型对比）。
@@ -224,7 +228,12 @@ STEP_FIDELITY = {
 STEPS = [
     {"id": "doctor", "name": "0 · 环境检查", "script": "doctor.py", "via_win": False,
      "desc": "检查 Python 包、ffmpeg、CUDA 与模型是否齐全。跑一遍再开工。", "params": []},
-    {"id": "ref_prep", "name": "1 · 参考清理", "script": "ref_prep.py", "via_win": True,
+    {"id": "recorder", "name": "1 · 录音", "script": "recorder/server.py", "via_win": False,
+     "page": "recorder", "desc": "启动录音页，逐条录参考、实时看底噪和信噪比。产物自动进 ref/raw/，不用手动整理。", "params": [
+         P("list", "file", "--list", help="录音清单 JSON（留空用默认中文清单）"),
+         P("out", "text", "--out", "ref/raw", None, "录音输出目录"),
+     ]},
+    {"id": "ref_prep", "name": "2 · 参考清理", "script": "ref_prep.py", "via_win": True,
      "desc": "去直流、高通、按需降噪/去混响、裁尾，产出干净的参考段和 like/。", "params": [
          P("reads", "files_multi", help="照稿念的录音（S1/S2…）；一键填充只挑这些", required=True),
          P("free", "files_multi", "--free", help="没稿子、随便说的录音（F*）；用识别结果当稿"),
@@ -237,7 +246,7 @@ STEPS = [
          P("wpe", "flag", "--wpe", help="回声重时勾上，做 WPE 去混响"),
      ]},
     {"id": "voice", "name": "3 · 克隆配音", "script": "voice.py", "via_win": True,
-     "desc": "逐句生成，每句多遍。参数与命令行完全一致，输出到 vo/takes/。", "params": [
+     "desc": "逐句生成，每句多遍。参数与命令行完全一致，输出到 vo/takes/，选好的定稿进 vo/lines/。", "params": [
          P("script", "file", help="稿子 txt（一句一行）", required=True),
          P("out", "text", help="输出目录（vo/）", required=True),
          P("ref", "file", "--ref", help="参考段 wav"),
@@ -255,30 +264,12 @@ STEPS = [
          P("chunk_words", "number", "--chunk-words", help="英文分块词数"),
          P("fit_rate", "flag", "--fit-rate", help="自动匹配语速"),
      ]},
-    {"id": "timeline", "name": "6a · 逐字时间轴", "script": "timeline.py", "via_win": True,
-     "desc": "把配音按字/词对齐，产出 timeline.json（画面用《卡字》时必需）。", "params": [
-         P("script", "file", help="稿子 txt", required=True),
-         P("voodir", "dir", help="配音目录（vo/，里面要有 lines/）", required=True, label="配音目录"),
-         P("out", "text", help="输出 timeline.json 路径", required=True),
-         P("wav", "file", "--wav", help="整条旁白 wav"),
-         P("lead", "number", "--lead", "1.6", None, "片头留白秒"),
-         P("tail", "number", "--tail", "3.0", None, "片尾留白秒"),
-         P("cps", "number", "--cps", "5.0", None, "中文每秒字"),
-         P("wps", "number", "--wps", "2.6", None, "英文每秒词"),
-         P("whole", "file", "--whole", help="整段对齐用的 wav"),
-         P("pause_scale", "number", "--pause-scale", help="停顿缩放"),
+    {"id": "audition", "name": "· 盲听挑句", "script": "audition/server.py", "via_win": False,
+     "page": "audition", "desc": "工具页：在浏览器里打乱顺序、藏名字，从 vo/takes 里挑出最自然的那遍。", "params": [
+         P("round", "dir", help="候选 wav 所在文件夹（如 vo/takes）", required=True, label="候选目录"),
      ]},
-    {"id": "polyphone", "name": "6b · 多音字检查", "script": "polyphone.py", "via_win": True,
-     "desc": "用 Whisper 打分找多音字疑似读错的地方。注意 --expect 要填 JSON 文件路径。", "params": [
-         P("timeline", "file", help="timeline.json", required=True),
-         P("wav", "file", help="对应的 wav", required=True),
-         P("out", "text", "--out", "polyphone", None, "输出目录"),
-         P("expect", "file", "--expect", help="期望读法 JSON 文件（不是文本本身）"),
-         P("margin", "number", "--margin", "1.0", None, "报疑的分数阈值"),
-         P("lines", "text", "--lines", help="只查这些句号，逗号分隔"),
-     ]},
-    {"id": "lint", "name": "5 · 稿子检查", "script": "lint_script.py", "via_win": True,
-     "desc": "按人话规矩查稿子：句长、成语、语气词、AI 腔等。", "params": [
+    {"id": "lint", "name": "4 · 稿子检查", "script": "lint_script.py", "via_win": True,
+     "desc": "【可选】按人话规矩查稿子：句长、成语、语气词、AI 腔等。发现毛病趁早改。", "params": [
          P("script", "file", help="稿子 txt", required=True),
          P("cps", "number", "--cps", help="每秒字数阈值"),
          P("max_line", "number", "--max-line", help="单句最大字数"),
@@ -286,35 +277,56 @@ STEPS = [
          P("idioms", "file", "--idioms", help="成语表"),
          P("tics", "file", "--tics", help="口头禅表"),
      ]},
-    {"id": "tempo", "name": "6c · 变速不变调", "script": "tempo.py", "via_win": True,
-     "desc": "整体快一点/慢一点，不改音高。输入输出都是「配音目录」（含 lines/ 和 align/），不是 wav 文件。", "params": [
+    {"id": "tempo", "name": "5 · 变速不变调", "script": "tempo.py", "via_win": True,
+     "desc": "【可选后期】整体快一点/慢一点，不改音高。输入输出都是「配音目录」（含 lines/），不是 wav 文件。", "params": [
          P("src", "dir", help="输入配音目录（默认 vo/，里面要有 lines/）", required=True, label="输入配音目录"),
          P("dst", "dir", help="输出配音目录（默认 vo/fast；脚本会新建 lines/、align/、cache/）", required=True, label="输出配音目录"),
          P("tempo", "number", "--tempo", "1.07", None, "倍率（1.1 = 快 10%）"),
      ]},
-    {"id": "pace", "name": "6d · 停顿规整", "script": "pace.py", "via_win": True,
-     "desc": "按 timeline.json 重排静音，产出规整后的旁白。输入输出都是「配音目录」。", "params": [
-         P("src", "dir", help="输入配音目录（如 vo/fast，里面要有 lines/、align/）", required=True, label="输入配音目录"),
+    {"id": "align", "name": "6 · 对齐时间轴", "script": "timeline.py", "via_win": True,
+     "desc": "【配合变速/停顿】给变速后的句子重新对齐，产出 align/ 供「停顿规整」用。不做变速/停顿可跳过。", "params": [
+         P("script", "file", help="稿子 txt", required=True),
+         P("voodir", "dir", help="变速后的配音目录（如 vo/fast，里面要有 lines/）", required=True, label="配音目录"),
+         P("out", "text", help="输出对齐 json（如 vo/fast/tl_align.json）", required=True),
+         P("speech_gap", "flag", "--speech-gap", help="停顿按听到的空白算（配合停顿规整，勾上）"),
+     ]},
+    {"id": "pace", "name": "7 · 停顿规整", "script": "pace.py", "via_win": True,
+     "desc": "【可选后期】按对齐到的字时间重排静音，规整句内标点和句首句尾。输入输出都是「配音目录」。", "params": [
+         P("src", "dir", help="输入配音目录（如 vo/fast，需先跑过「对齐时间轴」生成 align/）", required=True, label="输入配音目录"),
          P("dst", "dir", help="输出配音目录（默认 vo/paced）", required=True, label="输出配音目录"),
          P("report", "text", "--report", help="报告路径"),
          P("head", "number", "--head", help="片头秒"),
          P("tail", "number", "--tail", help="片尾秒"),
      ]},
-    {"id": "fx", "name": "7 · 人声音效", "script": "fx.py", "via_win": True,
-     "desc": "空谷回响 / 老式录音机 / 水下说话，三种预设。", "params": [
+    {"id": "timeline", "name": "8 · 最终时间轴", "script": "timeline.py", "via_win": True,
+     "desc": "【收口·交付】把挑好的句子拼成整条旁白 vo/narration.wav，并给每个字标时间，产出 timeline.json。做到这一步旁白就能用了。", "params": [
+         P("script", "file", help="稿子 txt", required=True),
+         P("voodir", "dir", help="配音目录：没后期填 vo/、变速填 vo/fast、又规整填 vo/paced", required=True, label="配音目录"),
+         P("out", "text", help="输出 timeline.json 路径", required=True),
+         P("wav", "file", "--wav", help="整条旁白 wav（如 vo/narration.wav）"),
+         P("speech_gap", "flag", "--speech-gap", help="配合停顿规整：句后停顿按听到的空白算"),
+         P("lead", "number", "--lead", "1.6", None, "片头留白秒"),
+         P("tail", "number", "--tail", "3.0", None, "片尾留白秒"),
+         P("cps", "number", "--cps", "5.0", None, "中文每秒字"),
+         P("wps", "number", "--wps", "2.6", None, "英文每秒词"),
+         P("whole", "file", "--whole", help="整段对齐用的 wav"),
+         P("pause_scale", "number", "--pause-scale", help="停顿缩放"),
+     ]},
+    {"id": "polyphone", "name": "· 多音字检查", "script": "polyphone.py", "via_win": True,
+     "desc": "【可选质检】用 Whisper 给多音字逐处打分，标出疑似读错让你复核。输入是「最终时间轴」的 timeline.json + 整条旁白。", "params": [
+         P("timeline", "file", help="timeline.json", required=True),
+         P("wav", "file", help="对应的整条旁白 wav", required=True),
+         P("out", "text", "--out", "polyphone", None, "输出目录"),
+         P("expect", "file", "--expect", help="期望读法 JSON 文件（不是文本本身）"),
+         P("margin", "number", "--margin", "1.0", None, "报疑的分数阈值"),
+         P("lines", "text", "--lines", help="只查这些句号，逗号分隔"),
+     ]},
+    {"id": "fx", "name": "· 人声音效", "script": "fx.py", "via_win": True,
+     "desc": "【可选】空谷回响 / 老式录音机 / 水下说话，三种预设。输入是整条旁白 wav。", "params": [
          P("kind", "select", help="预设", options=["canyon", "tape", "water", "all"], required=True),
          P("src", "file", help="输入 wav", required=True),
          P("dst", "text", help="输出 wav 路径", required=True),
          P("seed", "number", "--seed", help="随机种子"),
-     ]},
-    {"id": "audition", "name": "· 盲听挑版本", "script": "audition/server.py", "via_win": False,
-     "page": "audition", "desc": "启动盲听页，在浏览器里打乱顺序、藏名字挑一版。", "params": [
-         P("round", "dir", help="候选 wav 所在文件夹（如 vo/takes）", required=True, label="候选目录"),
-     ]},
-    {"id": "recorder", "name": "· 录音页", "script": "recorder/server.py", "via_win": False,
-     "page": "recorder", "desc": "启动录音页，逐条录参考、实时看底噪和信噪比。", "params": [
-         P("list", "file", "--list", help="录音清单 JSON（留空用默认中文清单）"),
-         P("out", "text", "--out", "ref/raw", None, "录音输出目录"),
      ]},
 ]
 
@@ -569,28 +581,41 @@ def autofill(step_id, cfg):
         if "ref/like" in d["dirs"]:
             s["like"] = "ref/like"
     elif step_id == "timeline":
+        # 收口步骤：配音目录取「最后完成的那一级」——规整 > 变速 > 原版，
+        # 这样无论用户做没做后期，一键填充都能指向正确的目录。
         s["script"] = first("scripts")
-        s["voodir"] = "vo"
+        voodir = "vo"
+        for cand in ("vo/fast", "vo/paced"):
+            if cand in d["dirs"]:
+                voodir = cand
+        s["voodir"] = voodir
         s["out"] = "timeline.json"
         if "vo/narration.wav" in d["vo_wavs"]:
             s["wav"] = "vo/narration.wav"
+        # 做过停顿规整就勾上 speech-gap（停顿按听到的空白算）
+        s["speech_gap"] = "vo/paced" in d["dirs"]
+    elif step_id == "align":
+        # 变速后的中间对齐：输入 vo/fast，输出 tl_align.json 供停顿规整用
+        s["script"] = first("scripts")
+        s["voodir"] = "vo/fast" if "vo/fast" in d["dirs"] else "vo"
+        s["out"] = "vo/fast/tl_align.json"
+        s["speech_gap"] = True
     elif step_id == "polyphone":
         s["timeline"] = first("timelines")
         wav = next((x for x in d["vo_wavs"] if "narration" in x), "")
         s["wav"] = wav or first("vo_wavs")
     elif step_id == "lint":
         s["script"] = first("scripts")
-    elif step_id in ("tempo", "pace"):
-        # tempo.py / pace.py 的 src、dst 都是「配音目录」（里面要有 lines/、align/），
+    elif step_id == "tempo":
+        # 变速是流水线第一步：vo/ → vo/fast。src/dst 都是「配音目录」（含 lines/），
         # 不是 wav 文件！填 wav 会被当成目录建出一堆空文件夹。
-        src = ""
-        if "vo" in d["dirs"]:
-            src = "vo"
-        for cand in ("vo/fast", "vo/paced"):
-            if cand in d["dirs"]:
-                src = cand
-        s["src"] = src
-        s["dst"] = "vo/fast" if step_id == "tempo" else "vo/paced"
+        s["src"] = "vo" if "vo" in d["dirs"] else ""
+        s["dst"] = "vo/fast"
+    elif step_id == "pace":
+        # 停顿规整是流水线第三步：vo/fast → vo/paced（需先做过「对齐时间轴」）。
+        # 输入不能取 vo/paced，否则输入输出相同会覆盖自己。
+        s["src"] = "vo/fast" if "vo/fast" in d["dirs"] else "vo"
+        s["dst"] = "vo/paced"
     elif step_id == "fx":
         # fx.py 的 src 是单条旁白 wav，dst 是输出 wav 文件
         wav = next((x for x in d["vo_wavs"] if "narration" in x), "")

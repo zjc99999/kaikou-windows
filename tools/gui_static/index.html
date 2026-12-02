@@ -89,6 +89,21 @@
   .scr-line{display:flex;gap:9px;padding:3px 0;border-bottom:1px dashed var(--line);font-size:13px}
   .scr-line span{color:var(--muted);min-width:22px;text-align:right}
   #scrResult{max-height:50vh;overflow:auto;background:#f8fafc;border:1px solid var(--line);border-radius:7px;padding:9px 12px;margin-top:9px}
+  /* 流程图解 */
+  .flow{background:#f8fafc;border:1px solid var(--line);border-radius:9px;padding:16px 12px;margin-top:10px}
+  .flow-row{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin:7px 0}
+  .flow-row.center{gap:0}
+  .node{display:inline-block;min-width:118px;text-align:center;background:#fff;border:2px solid var(--line);border-radius:9px;padding:9px 12px;font-size:13px;font-weight:600;line-height:1.45;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  .node small{display:block;font-weight:400;color:var(--muted);font-size:11px;margin-top:3px}
+  .node.n0{border-color:#9ca3af}.node.n1{border-color:#0ea5e9}.node.n2{border-color:#14b8a6}
+  .node.n3{border-color:var(--accent);background:#eaf1ff}
+  .node.n4{border-color:#a855f7}.node.n5{border-color:#f59e0b}.node.n6{border-color:#f59e0b}.node.n7{border-color:#f59e0b}
+  .node.n8{border-color:var(--ok);background:#e8f7ef;min-width:280px}
+  .node.opt{border-color:#94a3b8;border-style:dashed}.node.out{border-color:var(--ok);background:#e8f7ef}
+  .arrow{color:var(--muted);font-size:18px}
+  .down{color:var(--accent);font-size:12px;padding:2px 0}
+  .note{background:#fff8e6;border:1px solid #f5dfa6;border-left:4px solid #e0a800;border-radius:7px;padding:9px 12px;margin-top:10px;color:#7a5b00;font-size:12.5px;line-height:1.75}
+  .note code{background:#fff;border:1px solid #f0dcae;border-radius:4px;padding:0 4px;font:11.5px Consolas,monospace;color:#7a5b00}
 </style>
 </head>
 <body>
@@ -166,17 +181,57 @@
   <!-- 使用说明 -->
   <section class="page" id="tab-help">
     <div class="panel">
+      <h2>🗺️ 一张图看懂整个流程</h2>
+      <div class="hint">左侧步骤的序号 = 依赖顺序。主线 1→8 走完就能交付；带「·」的是工具/可选步骤，不计序号。</div>
+      <div class="flow">
+        <div class="flow-row">
+          <span class="node n0">0 环境检查</span><span class="arrow">→</span>
+          <span class="node n1">1 录音<br><small>ref/raw/</small></span><span class="arrow">→</span>
+          <span class="node n2">2 参考清理<br><small>ref.wav + like/</small></span><span class="arrow">→</span>
+          <span class="node n3">3 克隆配音<br><small>vo/lines/ 逐句</small></span>
+        </div>
+        <div class="flow-row center"><span class="down">↓ 挑满意度（·盲听挑句，可选）</span></div>
+        <div class="flow-row">
+          <span class="node n4">4 稿子检查<br><small>可选</small></span><span class="arrow">→</span>
+          <span class="node n5">5 变速不变调<br><small>可选 → vo/fast/</small></span><span class="arrow">→</span>
+          <span class="node n6">6 对齐时间轴<br><small>配套 → align/</small></span><span class="arrow">→</span>
+          <span class="node n7">7 停顿规整<br><small>可选 → vo/paced/</small></span>
+        </div>
+        <div class="flow-row center"><span class="down">↓</span></div>
+        <div class="flow-row">
+          <span class="node n8 big">8 最终时间轴<br><small>timeline.json + vo/narration.wav ← 旁白到这就能用</small></span>
+        </div>
+        <div class="flow-row center"><span class="down">↓ 可选质检 / 加料</span></div>
+        <div class="flow-row">
+          <span class="node opt">· 多音字检查<br><small>report.tsv</small></span>
+          <span class="node opt">· 人声音效<br><small>音效版 wav</small></span>
+          <span class="node out">✅ 交付旁白</span>
+        </div>
+      </div>
+      <div class="note">
+        <b>为什么「时间轴」要做两次？</b> 其实第一次（步骤 6「对齐时间轴」）不算完整时间轴，只是给「停顿规整」算每个字的时间用的中间产物；真正交付用的 <code>timeline.json</code> 和整条旁白，是步骤 8「最终时间轴」在<b>所有音频处理都做完之后</b>一次生成的。因为变速、规整都会改变每句的真实时长，早拼的旁白和早算的时间轴就作废了。
+      </div>
+      <div class="note">
+        <b>不做后期可以吗？</b> 可以。直接 1→2→3→(挑句)→8，步骤 8 的「配音目录」填 <code>vo/</code>，跑完得到 <code>timeline.json</code> + <code>vo/narration.wav</code>，旁白就能用了，4–7 全部跳过。
+      </div>
+      <div class="note">
+        <b>多音字检查的意义？</b> TTS 常把「行 / 重 / 乐」等多音字念错，而普通语音识别回听时会「按上下文猜对字」，比对文字发现不了。这一步用 Whisper 给每种读法逐一打分，把可疑处缩小到几处让你<b>用耳朵复核</b>。它只是辅助、有误报，写稿时避开多音字更稳。可得知：这一步<b>不影响旁白本身</b>，只出一份检查报告。
+      </div>
+    </div>
+    <div class="panel">
       <h2>🍀 跟着做就行（从零到一条旁白）</h2>
       <div class="hint">每一步在工作台点开后，都有黄色「这一步怎么做」的提示，并带「✨ 一键填充」自动找好文件。你基本只需要点、改确认。</div>
       <ol style="line-height:2">
-        <li><b>配置页</b>：确认 Python 和 ComfyUI 路径（本机已默认填好），点保存。<b>环境检查</b>点一下，看到「没有问题」再往下。</li>
-        <li><b>录音页</b>：点「打开工具页」，按清单逐条念。录完不用整理，文件自动进 ref/raw/。</li>
-        <li><b>稿子助手</b>：如果稿子是整段文字，在「参考清理」或「克隆配音」页点「📝 稿子助手」，粘贴或选 txt，拆句并保存成一句一行。</li>
-        <li><b>参考清理</b>：点「✨ 一键填充」（自动全选 ref/raw 录音、填好对照稿）→ 运行。产出干净的 ref.wav 和 like/。</li>
-        <li><b>盲听挑参考</b>（可选）：点「打开工具页」，在 ref/like 里挑最像的一段。</li>
-        <li><b>克隆配音</b>：点「一键填充」（自动填 ref.wav、稿子、like 目录）→ 运行。每句生成多遍到 vo/takes/。</li>
-        <li><b>盲听挑句</b>：打开盲听页从 vo/takes 挑出满意版本，合成 vo/narration.wav。</li>
-        <li><b>后期</b>：按需做变速/停顿规整/音效，得到 vo/final.wav。<b>逐字时间轴</b>和<b>多音字检查</b>只在画面要用《卡字》时才需要。</li>
+        <li><b>配置页</b>：确认 Python 和 ComfyUI 路径（本机已默认填好），点保存。<b>0 环境检查</b>点一下，看到「没有问题」再往下。</li>
+        <li><b>1 录音</b>：点「打开工具页」，按清单逐条念。录完不用整理，文件自动进 ref/raw/。</li>
+        <li><b>稿子助手</b>：如果稿子是整段文字，在「2 参考清理」或「3 克隆配音」页点「📝 稿子助手」，拆成一句一行。</li>
+        <li><b>2 参考清理</b>：点「✨ 一键填充」（自动挑照稿念的录音、填好对照稿）→ 运行。产出干净的 ref.wav 和 like/。</li>
+        <li><b>3 克隆配音</b>：点「一键填充」（自动填 ref.wav、稿子、like 目录）→ 运行。每句生成多遍到 vo/takes/，挑好的进 vo/lines/。</li>
+        <li><b>· 盲听挑句</b>（可选）：打开盲听页从 vo/takes 挑出满意的一遍。</li>
+        <li><b>4 稿子检查</b>（可选）：查 AI 腔，发现毛病趁早改，改了要重配。</li>
+        <li><b>后期（5–7，全可选）</b>：想快一点做「5 变速」→「6 对齐时间轴」→「7 停顿规整」；都不做就直接跳到 8。注意变速/停顿填的是<b>配音目录</b>不是 wav。</li>
+        <li><b>8 最终时间轴</b>：点「一键填充」（自动指向最后那级配音目录）→ 运行。产出 <code>timeline.json</code> 和整条旁白 <code>vo/narration.wav</code>。<b>到这就能交付了。</b></li>
+        <li><b>· 多音字检查 / · 音效</b>（可选）：想要质检报告或加场景音效再做，不影响的旁白已可用。</li>
       </ol>
       <p class="hint">高级参数都收在「高级参数」折叠区里，新手不用动。每个输入框都有中文标签和说明。</p>
     </div>
