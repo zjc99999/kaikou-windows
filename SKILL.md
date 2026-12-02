@@ -1,6 +1,6 @@
 ---
 name: kaikou
-description: 开口：用开源模型克隆自己的声音，配出听不出 AI 味的旁白。一整条流程：录底噪和预处理、分场景录参考、本地克隆（Qwen3-TTS / VoxCPM / LongCat）、每句配几遍让另一个 AI 回听挑选、把稿子改成人话、变速和停顿响度规整，外加空谷回响、老录音机、水下这类人声音效。Use when the user wants voice cloning, a cloned voice-over or narration, 声音克隆, 克隆配音, AI 配音去 AI 味, 口播稿改成人话, natural-sounding TTS narration, or voice effects like echo, old tape or underwater.
+description: 开口：用开源模型克隆自己的声音，配出听不出 AI 味的旁白。一整条流程：录底噪和预处理、分场景录参考、本地克隆（Qwen3-TTS / VoxCPM / LongCat / IndexTTS-2）、每句配几遍让另一个 AI 回听挑选、把稿子改成人话、变速和停顿响度规整，外加空谷回响、老录音机、水下这类人声音效。Use when the user wants voice cloning, a cloned voice-over or narration, 声音克隆, 克隆配音, AI 配音去 AI 味, 口播稿改成人话, natural-sounding TTS narration, or voice effects like echo, old tape or underwater.
 ---
 
 # 开口
@@ -49,7 +49,7 @@ description: 开口：用开源模型克隆自己的声音，配出听不出 AI 
     - `qwen`（默认、推荐）：Qwen3-TTS-12Hz-1.7B-Base，与原项目完全一致、充分验证；24k 输出，原生声纹。
     - `voxcpm`：本机 VoxCPM2（原项目 1.5），原生 48k 已自动降到 24k 接入全链路；无原生声纹，`--like` 对照用 MFCC 近似；保真未与原版比对。
     - `longcat`：本机 3.5B（原项目 1B），生成很慢（约 1 分钟/句）；无原生声纹用 MFCC 近似；保真未与原版比对。
-     - `indextts`：IndexTTS-2，从 ComfyUI 自定义节点 `ComfyUI-Easy-IndexTTS2/indextts2/vendor` 导入；原生 22.05kHz 已自动降到 24k；无简单声纹 API 用 MFCC 近似；保真未与原版比对。
+    - `indextts`：IndexTTS-2，从 ComfyUI 自定义节点 `ComfyUI-Easy-IndexTTS2/indextts2/vendor` 导入；原生 22.05kHz 已自动降到 24k；无简单声纹 API 用 MFCC 近似；保真未与原版比对。
    - 不想用命令行时，可以开浏览器控制台：`python tools/gui.py`，然后打开 `http://127.0.0.1:8787`。配置页填解释器/模型路径/工作目录，工作台选步骤、运行并看实时日志；录音页、盲听页也能从界面打开。配置存 `tools/gui_config.json`，只监听 127.0.0.1，适合本地反复测试。
    - 控制台的易用性设计（2026-12 改造）：每步有「💡 这一步到底在干嘛」的原理说明和「本机保真度说明」；「✨ 一键填充」自动发现 `ref/raw/` 录音、稿子和 `ref.wav`；整段文字稿会自动拆句；录音文件可多选/全选；**语言按稿子内容自动判定**（中文稿配 en 识别的假成功已被杜绝）；参考段识别吻合度 < 0.90 会直接失败并给诊断，不再产出废参考。`ref/out/` 下曾有的 asr=0.0 废产物已归档为 `ref/out_废弃_asr0_20261202/`。
    - **工程（项目）管理**：工作台左上角「📁 工程 / 项目」面板可为每一期配音建独立工程，工程目录 `projects/<工程名>/`（如 `projects/激活课程/`）里放这一期共用的文字稿 `script.txt`；工程内再按声音引擎分子目录 `projects/<工程名>/<引擎>/` 放各阶段产物（`vo/`、`timeline.json`、`polyphone/`）——同一稿子用不同引擎各配一遍，稿子共用、产物互不覆盖，方便对比效果。切换声音引擎时当前工程保持激活，只是产物换到该工程下的另一引擎层，切回去就能接着做。参考声音 `ref/` 全局固定、所有工程共用。建好/切换工程后「✨ 一键填充」自动带当前工程与引擎前缀，多期配音不串味。旧格式 `projects/<引擎>/<工程名>/`、平铺 `projects/<工程名>/` 仍能识别。不建工程则退回老用法（产物直接放工作目录根）。
