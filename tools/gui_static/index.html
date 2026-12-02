@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>开口 · 可视化控制台</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --panel:#fff; --ink:#1f2328; --muted:#6b7280; --line:#e3e6ea;
+    --accent:#2f6df6; --accent-d:#1e4fd0; --ok:#1a8f5a; --err:#c0392b; --warn:#b8860b;
+    --code:#0e1117;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg)}
+  header{background:#111827;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:20}
+  header h1{font-size:17px;margin:0;font-weight:600}
+  header .sub{color:#9ca3af;font-size:12px}
+  nav{margin-left:auto;display:flex;gap:4px}
+  nav button{background:transparent;color:#cbd5e1;border:0;padding:7px 14px;border-radius:7px;cursor:pointer;font-size:14px}
+  nav button.on{background:#374151;color:#fff}
+  .wrap{max-width:1180px;margin:18px auto;padding:0 18px}
+  .page{display:none}
+  .page.on{display:block}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:16px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+  .panel h2{font-size:15px;margin:0 0 12px;font-weight:600}
+  .hint{color:var(--muted);font-size:12.5px}
+  .grid{display:grid;grid-template-columns:300px 1fr;gap:16px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  .steplist{display:flex;flex-direction:column;gap:6px}
+  .stepbtn{text-align:left;border:1px solid transparent;background:transparent;padding:9px 12px;border-radius:8px;cursor:pointer;color:var(--ink);font-size:14px}
+  .stepbtn:hover{background:#f3f4f6}
+  .stepbtn.on{background:#eaf1ff;border-color:#c7d9ff;color:var(--accent-d);font-weight:600}
+  .fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+  .field{display:flex;flex-direction:column;gap:4px}
+  .field label{font-size:13px;font-weight:500}
+  .field label .req{color:var(--err)}
+  .field input,.field select,.field textarea{width:100%;border:1px solid #d1d5db;border-radius:7px;padding:7px 9px;font:inherit;background:#fff}
+  .field input:focus,.field select:focus,.field textarea:focus{outline:2px solid #bfd4ff;border-color:var(--accent)}
+  .field textarea{min-height:64px;resize:vertical}
+  .field .fh{color:var(--muted);font-size:11.5px;line-height:1.4}
+  .picker{display:flex;gap:6px}
+  .picker input{flex:1}
+  .picker button{white-space:nowrap}
+  button.btn{border:1px solid var(--line);background:#fff;border-radius:7px;padding:7px 13px;cursor:pointer;font:inherit;font-size:13px}
+  button.btn:hover{background:#f3f4f6}
+  button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  button.primary:hover{background:var(--accent-d)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+  .mt{margin-top:12px}
+  .desc{background:#f8fafc;border-left:3px solid var(--accent);padding:9px 12px;border-radius:0 7px 7px 0;color:#475569;margin-bottom:14px;font-size:13px}
+  .logbox{background:var(--code);color:#d1d5db;border-radius:8px;padding:12px;font:12px/1.55 Consolas,"Cascadia Mono",monospace;height:380px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+  .logbox .ok{color:#4ade80}.logbox .err{color:#f87171}
+  .statusdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+  .s-running{background:var(--accent)}.s-done{background:var(--ok)}.s-error{background:var(--err)}
+  table.files{width:100%;border-collapse:collapse;font-size:13px}
+  table.files td,table.files th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+  table.files tr{cursor:pointer}
+  table.files tr:hover{background:#f3f4f6}
+  .badge{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:10px;padding:1px 7px}
+  .modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:50}
+  .modal.on{display:flex}
+  .modal .box{background:#fff;border-radius:12px;width:min(760px,92vw);max-height:86vh;overflow:hidden;display:flex;flex-direction:column}
+  .modal .top{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+  .modal .top b{font-size:14px}
+  .modal .top input{flex:1;border:1px solid var(--line);border-radius:7px;padding:6px 9px;font:inherit}
+  .modal .list{overflow:auto;flex:1;padding:8px 0}
+  .modal .foot{padding:10px 16px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px}
+  .del{color:var(--err);border-color:#fecaca}
+  .doc{white-space:pre-wrap;font:13px/1.7 Consolas,"Microsoft YaHei",monospace;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:16px;max-height:70vh;overflow:auto}
+  .kv{display:flex;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+  .kbd{background:#f3f4f6;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font:12px Consolas}
+  .pill{display:inline-block;background:#eef2ff;color:#4338ca;border-radius:10px;padding:1px 8px;font-size:11px;margin-left:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>开口 · 可视化控制台</h1>
+  <span class="sub">从录音到成片，都在浏览器里</span>
+  <nav>
+    <button class="on" data-tab="work">工作台</button>
+    <button data-tab="config">配置</button>
+    <button data-tab="help">使用说明</button>
+  </nav>
+</header>
+
+<div class="wrap">
+  <!-- 工作台 -->
+  <section class="page on" id="tab-work">
+    <div class="grid">
+      <div class="panel">
+        <h2>步骤</h2>
+        <div class="steplist" id="steplist"></div>
+        <div class="mt hint">录音页 / 盲听页是常驻网页服务，点「打开」在新标签里操作；其它步骤在这里看实时日志。</div>
+        <div class="mt row">
+          <button class="btn" id="btnDoctor">环境检查</button>
+          <button class="btn" id="btnStopPage">关闭工具页</button>
+        </div>
+      </div>
+      <div>
+        <div class="panel">
+          <h2 id="stepName">步骤</h2>
+          <div class="desc" id="stepDesc"></div>
+          <div class="fields" id="stepFields"></div>
+          <div class="row mt">
+            <button class="btn primary" id="btnRun">运行</button>
+            <button class="btn" id="btnOpenPage" style="display:none">打开工具页</button>
+            <span class="hint" id="runNote"></span>
+          </div>
+        </div>
+        <div class="panel">
+          <h2>运行日志 <span class="hint" id="jobStatus"></span></h2>
+          <div class="logbox" id="log">（还没有任务。填好参数点「运行」后，日志会实时出现在这里。）</div>
+          <div class="row mt">
+            <button class="btn" id="btnOutput">浏览输出目录</button>
+            <button class="btn" id="btnClearLog">清空日志</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 配置 -->
+  <section class="page" id="tab-config">
+    <div class="panel">
+      <h2>环境与模型路径</h2>
+      <div class="hint">改完点保存。路径可以是绝对路径，或相对「工作目录」。留空的模型路径用兼容层默认值。</div>
+      <div class="fields mt" id="configFields"></div>
+      <div class="row mt"><button class="btn primary" id="btnSaveConfig">保存配置</button><span class="hint" id="cfgNote"></span></div>
+    </div>
+    <div class="panel">
+      <h2>当前生效值</h2>
+      <div class="kv" id="cfgView"></div>
+    </div>
+  </section>
+
+  <!-- 使用说明 -->
+  <section class="page" id="tab-help">
+    <div class="panel">
+      <h2>三步开始</h2>
+      <p>1. 打开 <b>配置</b> 页，确认 Python 解释器、ComfyUI 根目录和三个模型路径。Windows 用 ComfyUI 内嵌 Python 即可，模型一般不用改。</p>
+      <p>2. 回到工作台，点 <b>环境检查</b>，看到「没有问题」再往下走。</p>
+      <p>3. 按顺序做：<span class="kbd">录音页</span> → <span class="kbd">参考清理</span> → <span class="kbd">盲听挑参考</span> → <span class="kbd">克隆配音</span> → <span class="kbd">挑句/改稿</span> → <span class="kbd">后期</span>。</p>
+      <p class="hint">每一步的详细规矩在下面的原版说明里。UI 只是把命令行参数摆成表单，参数含义与原脚本一致。</p>
+    </div>
+    <div class="panel">
+      <h2>原版文档</h2>
+      <div class="row">
+        <select id="docSel" class="btn">
+          <option value="tools/GUI_README.md">GUI_README.md · 控制台说明</option>
+          <option value="SKILL.md">SKILL.md · 总说明</option>
+          <option value="README.md">README.md · 项目说明</option>
+          <option value="docs/01_录音与预处理.md">01 录音与预处理</option>
+          <option value="docs/02_分场景参考.md">02 分场景参考</option>
+          <option value="docs/03_克隆.md">03 克隆</option>
+          <option value="docs/04_挑句.md">04 挑句</option>
+          <option value="docs/05_改文案.md">05 改文案</option>
+          <option value="docs/06_后期.md">06 后期</option>
+          <option value="docs/07_音效设计.md">07 音效设计</option>
+        </select>
+        <button class="btn" id="btnLoadDoc">打开文档</button>
+      </div>
+      <div class="doc mt" id="doc">（点「打开文档」查看。）</div>
+    </div>
+    <div class="panel">
+      <h2>常见问题</h2>
+      <p><b>日志里全是 flash-attn / SoX 警告？</b> 无害。flash-attn 只是加速可选；SoX 只影响 wav 生成提示，不影响后续检查。</p>
+      <p><b>「多音字检查」报错说路径不存在？</b> <code>--expect</code> 要填一个 JSON 文件路径，不是把句子直接粘进去；不填也能跑。</p>
+      <p><b>模型找不到 / 想连网？</b> 兼容层默认离线（HF_HUB_OFFLINE=1）。要在配置页「额外环境变量」里加一行 <code>HF_HUB_OFFLINE=0</code>，或把模型下载到本地并填绝对路径。</p>
+      <p><b>盲听/录音页打不开？</b> 看端口是否被占用（配置页可改），或点「关闭工具页」后重试。这些页只监听 127.0.0.1，数据不出本机。</p>
+      <p><b>能直播进度吗？</b> 工作台日志是实时刷新的，任务跑完会显示绿色（成功）或红色（失败）。</p>
+    </div>
+  </section>
+</div>
+
+<!-- 文件/目录浏览器 -->
+<div class="modal" id="picker">
+  <div class="box">
+    <div class="top">
+      <b id="pickTitle">选择文件</b>
+      <input id="pickPath" placeholder="可直接输入路径，回车跳转">
+      <button class="btn" id="pickUp">↑ 上级</button>
+      <button class="btn" id="pickClose">关闭</button>
+    </div>
+    <div class="list" id="pickList"></div>
+    <div class="foot">
+      <span id="pickHere"></span>
+      <span>
+        <button class="btn" id="pickClear">清空</button>
+        <button class="btn primary" id="pickChoose">选择当前目录</button>
+      </span>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

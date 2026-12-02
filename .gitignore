@@ -9,3 +9,8 @@ ref/
 vo/
 bench/
 work/
+
+# 控制台本地配置与测试产物
+tools/gui_config.json
+_test_*
+_vo_gui/

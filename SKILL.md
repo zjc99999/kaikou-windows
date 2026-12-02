@@ -46,6 +46,7 @@ description: 开口：用开源模型克隆自己的声音，配出听不出 AI 
   - 引擎：Qwen3-TTS（PyTorch 版）、Qwen3-ForcedAligner、openai-whisper；模型默认从 `D:\Ai\ComfyUI_windows_portable\ComfyUI\models` 读取，离线可用。
   - 模型路径可用环境变量覆盖：`KAIKOU_COMFY_ROOT` / `KAIKOU_TTS_MODEL` / `KAIKOU_ALIGNER` / `KAIKOU_WHISPER`。
   - 三个克隆引擎里，本机保真可用的是 **Qwen3-TTS-12Hz-1.7B-Base**（与原项目完全一致）；VoxCPM 本机是 VoxCPM2、LongCat 本机是 3.5B，与原项目的 1.5 / 1B 版本不同，只接了接口、不承诺复刻原来的实测效果。
+   - 不想用命令行时，可以开浏览器控制台：`python tools/gui.py`，然后打开 `http://127.0.0.1:8787`。配置页填解释器/模型路径/工作目录，工作台选步骤、运行并看实时日志；录音页、盲听页也能从界面打开。配置存 `tools/gui_config.json`，只监听 127.0.0.1，适合本地反复测试。
 
 ```
 项目/

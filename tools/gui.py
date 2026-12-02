@@ -1,0 +1,536 @@
+#!/usr/bin/env python3
+"""开口 · 可视化控制台（本地浏览器界面，只监听 127.0.0.1）。
+
+把原来的命令行步骤搬到网页上：配置环境与模型路径、填写输入/输出、一键运行并实时看日志、
+浏览与试听产物、看使用说明。业务仍然调用 tools/ 下原来的脚本（Windows 经 win.py 注入兼容层），
+本文件只负责配置持久化、进程调度、日志聚合和静态页面，本身只用标准库。
+
+用法：
+    python tools/gui.py [--port 8787] [--host 127.0.0.1]
+然后浏览器打开 http://127.0.0.1:8787
+"""
+import argparse
+import itertools
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+STATIC = HERE / "gui_static"
+CONFIG_PATH = HERE / "gui_config.json"
+
+DEFAULT_CONFIG = {
+    "python": r"D:\Ai\ComfyUI_windows_portable\python_embeded\python.exe",
+    "comfy_root": r"D:\Ai\ComfyUI_windows_portable\ComfyUI",
+    "tts_model": "",
+    "aligner": "",
+    "whisper": "",
+    "lang": "zh",
+    "takes": 4,
+    "project_dir": str(ROOT),
+    "recorder_port": 8765,
+    "audition_port": 8766,
+    "env_extra": "",
+}
+
+CONFIG_FIELDS = [
+    {"key": "python", "label": "Python 解释器", "type": "text",
+     "help": "用来跑 tools 脚本的 Python。Windows 建议填 ComfyUI 内嵌的 python.exe。"},
+    {"key": "comfy_root", "label": "ComfyUI 根目录", "type": "text",
+     "help": "模型默认从 <此目录>/models 读取；兼容层用它做 KAIKOU_COMFY_ROOT。"},
+    {"key": "tts_model", "label": "Qwen3-TTS 模型路径", "type": "text",
+     "help": "留空则用 models/Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-Base。"},
+    {"key": "aligner", "label": "ForcedAligner 模型路径", "type": "text",
+     "help": "留空则用 models/Qwen3-ASR/Qwen3-ForcedAligner-0.6B。"},
+    {"key": "whisper", "label": "Whisper 模型路径 (.pt)", "type": "text",
+     "help": "留空则用 models/stt/whisper/large-v3.pt。"},
+    {"key": "lang", "label": "默认语言", "type": "select", "options": ["zh", "en"],
+     "help": "配音与参考清理的默认语言。"},
+    {"key": "takes", "label": "每句生成遍数", "type": "number",
+     "help": "voice.py 默认每句生成几遍供挑选。"},
+    {"key": "project_dir", "label": "工作目录", "type": "text",
+     "help": "放 script.txt、ref/、vo/ 的目录；界面里的相对路径都相对它。"},
+    {"key": "recorder_port", "label": "录音页端口", "type": "number", "help": "录音工具页端口。"},
+    {"key": "audition_port", "label": "盲听页端口", "type": "number", "help": "盲听工具页端口。"},
+    {"key": "env_extra", "label": "额外环境变量", "type": "textarea",
+     "help": "每行一个 KEY=VALUE，启动脚本时注入；例如 HF_ENDPOINT=https://hf-mirror.com。"},
+]
+
+
+def P(key, kind="text", flag=None, default=None, options=None, help="", required=False):
+    return {"key": key, "kind": kind, "flag": flag, "default": default,
+            "options": options or [], "help": help, "required": required}
+
+
+STEPS = [
+    {"id": "doctor", "name": "0 · 环境检查", "script": "doctor.py", "via_win": False,
+     "desc": "检查 Python 包、ffmpeg、CUDA 与模型是否齐全。跑一遍再开工。", "params": []},
+    {"id": "ref_prep", "name": "1 · 参考清理", "script": "ref_prep.py", "via_win": True,
+     "desc": "去直流、高通、按需降噪/去混响、裁尾，产出干净的参考段和 like/。", "params": [
+         P("reads", "files_multi", help="原始录音 wav（可多选）", required=True),
+         P("out", "text", "--out", help="输出目录（ref/）", required=True),
+         P("script", "file", "--script", help="对照稿 txt"),
+         P("lang", "select", "--lang", "{{lang}}", ["zh", "en"], "语言"),
+         P("rate", "number", "--rate", help="语速倍率"),
+         P("lufs", "number", "--lufs", "-23.0", None, "目标响度"),
+         P("wpe", "flag", "--wpe", help="回声重时勾上，做 WPE 去混响"),
+     ]},
+    {"id": "voice", "name": "3 · 克隆配音", "script": "voice.py", "via_win": True,
+     "desc": "逐句生成，每句多遍。参数与命令行完全一致，输出到 vo/takes/。", "params": [
+         P("script", "file", help="稿子 txt（一句一行）", required=True),
+         P("out", "text", help="输出目录（vo/）", required=True),
+         P("ref", "file", "--ref", help="参考段 wav"),
+         P("takes", "number", "--takes", "{{takes}}", None, "每句遍数"),
+         P("lang", "select", "--lang", "{{lang}}", ["zh", "en"], "语言"),
+         P("hint", "text", "--hint", help="给 Whisper 的提示词"),
+         P("like", "files_multi", "--like", help="像不像的对照真录音（可多选）"),
+         P("voiceprint", "files_multi", "--voiceprint", help="声纹 wav（可多选）"),
+         P("rate", "number", "--rate", help="语速倍率"),
+         P("ref_tempo", "number", "--ref-tempo", "1.0", None, "参考变速"),
+         P("save_voice", "text", "--save-voice", help="保存 voice.json 的目录"),
+         P("voice", "file", "--voice", help="载入 voice.json"),
+         P("voiceprint_only", "flag", "--voiceprint-only", help="只用声纹模式"),
+         P("temperature", "number", "--temperature", help="采样温度"),
+         P("chunk_words", "number", "--chunk-words", help="英文分块词数"),
+         P("fit_rate", "flag", "--fit-rate", help="自动匹配语速"),
+     ]},
+    {"id": "timeline", "name": "6a · 逐字时间轴", "script": "timeline.py", "via_win": True,
+     "desc": "把配音按字/词对齐，产出 timeline.json（画面用《卡字》时必需）。", "params": [
+         P("script", "file", help="稿子 txt", required=True),
+         P("voodir", "text", help="配音目录（vo/）", required=True),
+         P("out", "text", help="输出 timeline.json 路径", required=True),
+         P("wav", "file", "--wav", help="整条旁白 wav"),
+         P("lead", "number", "--lead", "1.6", None, "片头留白秒"),
+         P("tail", "number", "--tail", "3.0", None, "片尾留白秒"),
+         P("cps", "number", "--cps", "5.0", None, "中文每秒字"),
+         P("wps", "number", "--wps", "2.6", None, "英文每秒词"),
+         P("whole", "file", "--whole", help="整段对齐用的 wav"),
+         P("pause_scale", "number", "--pause-scale", help="停顿缩放"),
+     ]},
+    {"id": "polyphone", "name": "6b · 多音字检查", "script": "polyphone.py", "via_win": True,
+     "desc": "用 Whisper 打分找多音字疑似读错的地方。注意 --expect 要填 JSON 文件路径。", "params": [
+         P("timeline", "file", help="timeline.json", required=True),
+         P("wav", "file", help="对应的 wav", required=True),
+         P("out", "text", "--out", "polyphone", None, "输出目录"),
+         P("expect", "file", "--expect", help="期望读法 JSON 文件（不是文本本身）"),
+         P("margin", "number", "--margin", "1.0", None, "报疑的分数阈值"),
+         P("lines", "text", "--lines", help="只查这些句号，逗号分隔"),
+     ]},
+    {"id": "lint", "name": "5 · 稿子检查", "script": "lint_script.py", "via_win": True,
+     "desc": "按人话规矩查稿子：句长、成语、语气词、AI 腔等。", "params": [
+         P("script", "file", help="稿子 txt", required=True),
+         P("cps", "number", "--cps", help="每秒字数阈值"),
+         P("max_line", "number", "--max-line", help="单句最大字数"),
+         P("max_breath", "number", "--max-breath", help="单口气最大字数"),
+         P("idioms", "file", "--idioms", help="成语表"),
+         P("tics", "file", "--tics", help="口头禅表"),
+     ]},
+    {"id": "tempo", "name": "6c · 变速不变调", "script": "tempo.py", "via_win": True,
+     "desc": "整体快一点/慢一点，不改音高。", "params": [
+         P("src", "file", help="输入 wav", required=True),
+         P("dst", "text", help="输出 wav 路径", required=True),
+         P("tempo", "number", "--tempo", "1.0", None, "倍率（1.1 = 快 10%）"),
+     ]},
+    {"id": "pace", "name": "6d · 停顿规整", "script": "pace.py", "via_win": True,
+     "desc": "按 timeline.json 重排静音，产出规整后的旁白。", "params": [
+         P("src", "file", help="输入 wav", required=True),
+         P("dst", "text", help="输出 wav 路径", required=True),
+         P("report", "text", "--report", help="报告路径"),
+         P("head", "number", "--head", help="片头秒"),
+         P("tail", "number", "--tail", help="片尾秒"),
+     ]},
+    {"id": "fx", "name": "7 · 人声音效", "script": "fx.py", "via_win": True,
+     "desc": "空谷回响 / 老式录音机 / 水下说话，三种预设。", "params": [
+         P("kind", "select", help="预设", options=["canyon", "tape", "water", "all"], required=True),
+         P("src", "file", help="输入 wav", required=True),
+         P("dst", "text", help="输出 wav 路径", required=True),
+         P("seed", "number", "--seed", help="随机种子"),
+     ]},
+    {"id": "audition", "name": "· 盲听挑版本", "script": "audition/server.py", "via_win": False,
+     "page": "audition", "desc": "启动盲听页，在浏览器里打乱顺序、藏名字挑一版。", "params": [
+         P("round", "text", help="候选 wav 所在文件夹", required=True),
+     ]},
+    {"id": "recorder", "name": "· 录音页", "script": "recorder/server.py", "via_win": False,
+     "page": "recorder", "desc": "启动录音页，逐条录参考、实时看底噪和信噪比。", "params": [
+         P("list", "file", "--list", help="录音清单 JSON（留空用默认中文清单）"),
+         P("out", "text", "--out", "ref/raw", None, "录音输出目录"),
+     ]},
+]
+
+
+# ---------------------------------------------------------------------------
+# 配置
+# ---------------------------------------------------------------------------
+def load_config():
+    cfg = dict(DEFAULT_CONFIG)
+    if CONFIG_PATH.exists():
+        try:
+            cfg.update(json.loads(CONFIG_PATH.read_text("utf-8")))
+        except Exception as e:
+            print(f"[gui] 读配置失败，用默认值：{e}", file=sys.stderr)
+    return cfg
+
+
+def save_config(cfg):
+    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), "utf-8")
+
+
+def run_env(cfg):
+    env = os.environ.copy()
+    for key, val in [("KAIKOU_COMFY_ROOT", cfg.get("comfy_root")),
+                     ("KAIKOU_TTS_MODEL", cfg.get("tts_model")),
+                     ("KAIKOU_ALIGNER", cfg.get("aligner")),
+                     ("KAIKOU_WHISPER", cfg.get("whisper"))]:
+        if val:
+            env[key] = val
+    # 本地模型离线运行；用户可用额外环境变量覆盖
+    env.setdefault("HF_HUB_OFFLINE", "1")
+    for line in (cfg.get("env_extra") or "").splitlines():
+        if "=" in line and not line.strip().startswith("#"):
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+    return env
+
+
+def project_root(cfg):
+    p = Path(cfg.get("project_dir") or ROOT).expanduser()
+    return p.resolve() if p.is_absolute() else (ROOT / p).resolve()
+
+
+def resolve_input(value, cfg):
+    """界面填的相对路径相对工作目录；绝对路径原样。"""
+    s = str(value).strip()
+    if not s:
+        return s
+    p = Path(s).expanduser()
+    if not p.is_absolute():
+        p = project_root(cfg) / p
+    return str(p)
+
+
+def safe_path(raw, cfg):
+    """只允许访问工作目录和 ComfyUI 根目录，防目录穿越。"""
+    s = unquote(str(raw)).strip()
+    if not s:
+        return None
+    p = Path(s).expanduser()
+    if not p.is_absolute():
+        p = project_root(cfg) / p
+    try:
+        p = p.resolve()
+    except Exception:
+        return None
+    roots = [project_root(cfg)]
+    if cfg.get("comfy_root"):
+        roots.append(Path(cfg["comfy_root"]).expanduser().resolve())
+    for r in roots:
+        try:
+            p.relative_to(r)
+            return p
+        except ValueError:
+            continue
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 任务调度
+# ---------------------------------------------------------------------------
+JOB_SEQ = itertools.count(1)
+JOBS = {}
+JLOCK = threading.Lock()
+SERVICES = {}
+SLOCK = threading.Lock()
+
+
+def _reader(proc, rec):
+    for line in proc.stdout:
+        with JLOCK:
+            rec["log"].append(line.rstrip("\r\n"))
+            if len(rec["log"]) > 4000:
+                rec["log"] = rec["log"][-3000:]
+
+
+def _run_job(rec):
+    try:
+        rec["proc"] = subprocess.Popen(
+            rec["cmd"], cwd=rec["cwd"], env=rec["env"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", bufsize=1,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        t = threading.Thread(target=_reader, args=(rec["proc"], rec), daemon=True)
+        t.start()
+        code = rec["proc"].wait()
+        t.join(timeout=2)
+        with JLOCK:
+            rec["exit"] = code
+            rec["status"] = "done" if code == 0 else "error"
+            rec["end"] = time.time()
+    except Exception as e:
+        with JLOCK:
+            rec["log"].append(f"[启动失败] {e}")
+            rec["exit"] = -1
+            rec["status"] = "error"
+            rec["end"] = time.time()
+
+
+def start_job(cmd, cwd, env, label):
+    jid = str(next(JOB_SEQ))
+    rec = {"id": jid, "label": label, "cmd": cmd, "cwd": str(cwd), "env": env,
+           "status": "running", "log": [], "exit": None,
+           "start": time.time(), "end": None, "proc": None}
+    with JLOCK:
+        JOBS[jid] = rec
+    threading.Thread(target=_run_job, args=(rec,), daemon=True).start()
+    return jid
+
+
+PATHLIKE_KEYS = {"out", "voodir", "dst", "report", "save_voice", "round"}
+
+
+def build_args(step, params, cfg):
+    args = []
+    for spec in step["params"]:
+        key = spec["key"]
+        val = params.get(key)
+        if spec["kind"] == "flag":
+            if val:
+                args.append(spec["flag"])
+            continue
+        if val is None or val == "" or val == []:
+            continue
+        default = spec.get("default")
+        if isinstance(default, str) and default.startswith("{{") and default.endswith("}}"):
+            default = str(cfg.get(default[2:-2], ""))
+        if val == default and spec["flag"]:
+            continue
+        vals = val if isinstance(val, list) else [val]
+        pathlike = spec["kind"] in ("file", "files_multi", "dir") or key in PATHLIKE_KEYS
+        for x in vals:
+            if spec["flag"]:
+                args.append(spec["flag"])
+            args.append(resolve_input(x, cfg) if pathlike else str(x))
+    return args
+
+
+def start_service(cmd, cwd, env, name, port):
+    with SLOCK:
+        old = SERVICES.get(name)
+        if old and old["proc"].poll() is None:
+            old["proc"].terminate()
+        proc = subprocess.Popen(
+            cmd, cwd=str(cwd), env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        SERVICES[name] = {"proc": proc, "port": port, "start": time.time()}
+    return f"http://127.0.0.1:{port}"
+
+
+# ---------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    server_version = "KaikouGUI/1.0"
+
+    def log_message(self, fmt, *a):
+        print("[http] " + (fmt % a), file=sys.stderr)
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False))
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return {}
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        path, q = u.path, parse_qs(u.query)
+        cfg = load_config()
+
+        if path == "/":
+            return self._serve_static("index.html")
+        if path.startswith("/static/"):
+            return self._serve_static(path[len("/static/"):])
+
+        if path == "/api/meta":
+            return self._json({"config": cfg, "config_fields": CONFIG_FIELDS,
+                               "steps": STEPS, "root": str(ROOT)})
+        if path == "/api/config":
+            return self._json(cfg)
+        if path == "/api/doctor":
+            py = cfg.get("python") or sys.executable
+            jid = start_job([py, str(HERE / "doctor.py")], ROOT, run_env(cfg), "环境检查")
+            return self._json({"job": jid})
+        if path == "/api/job":
+            jid = q.get("id", [""])[0]
+            since = int(q.get("since", ["0"])[0])
+            with JLOCK:
+                rec = JOBS.get(jid)
+                if not rec:
+                    return self._json({"error": "没有这个任务"}, 404)
+                out = {"id": jid, "label": rec["label"], "status": rec["status"],
+                       "exit": rec["exit"], "start": rec["start"], "end": rec["end"],
+                       "lines": rec["log"][since:], "total": len(rec["log"])}
+            return self._json(out)
+        if path == "/api/services":
+            with SLOCK:
+                return self._json({k: {"port": v["port"],
+                                       "alive": v["proc"].poll() is None}
+                                   for k, v in SERVICES.items()})
+        if path == "/api/browse":
+            raw = q.get("path", [""])[0]
+            base = safe_path(raw, cfg) if raw else project_root(cfg)
+            if base is None or not base.exists():
+                return self._json({"error": "路径不存在或越界"}, 400)
+            if base.is_file():
+                base = base.parent
+            items = []
+            try:
+                for c in sorted(base.iterdir(), key=lambda x: (x.is_file(), x.name.lower())):
+                    if c.name.startswith("."):
+                        continue
+                    items.append({"name": c.name, "dir": c.is_dir(),
+                                  "size": c.stat().st_size if c.is_file() else 0,
+                                  "path": str(c)})
+            except Exception as e:
+                return self._json({"error": str(e)}, 400)
+            return self._json({"path": str(base), "parent": str(base.parent), "items": items})
+        if path == "/api/file":
+            raw = q.get("path", [""])[0]
+            p = safe_path(raw, cfg)
+            if p is None or not p.is_file():
+                return self._json({"error": "文件不存在或越界"}, 404)
+            ext = p.suffix.lower()
+            types = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
+                     ".flac": "audio/flac", ".ogg": "audio/ogg", ".json": "application/json",
+                     ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8",
+                     ".tsv": "text/plain; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg"}
+            dtype = types.get(ext, "application/octet-stream")
+            try:
+                data = p.read_bytes()
+            except Exception as e:
+                return self._json({"error": str(e)}, 400)
+            return self._send(200, data, dtype)
+        if path == "/api/doc":
+            name = q.get("name", ["SKILL.md"])[0]
+            base = project_root(cfg)
+            p = base / name if not Path(name).is_absolute() else Path(name)
+            try:
+                p = p.resolve()
+                p.relative_to(base)
+            except Exception:
+                return self._json({"error": "文档不存在"}, 404)
+            if not p.is_file():
+                return self._json({"error": "文档不存在"}, 404)
+            return self._json({"name": name, "text": p.read_text("utf-8")})
+        return self._json({"error": "未知接口"}, 404)
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        path = u.path
+        cfg = load_config()
+
+        if path == "/api/config":
+            body = self._body()
+            cfg.update({k: v for k, v in body.items() if k in DEFAULT_CONFIG})
+            save_config(cfg)
+            return self._json({"ok": True, "config": cfg})
+
+        if path == "/api/run":
+            body = self._body()
+            step = next((s for s in STEPS if s["id"] == body.get("step")), None)
+            if not step:
+                return self._json({"error": "未知步骤"}, 400)
+            params = body.get("params") or {}
+            py = cfg.get("python") or sys.executable
+            script = HERE / step["script"]
+            cmd = [py]
+            if step.get("via_win"):
+                cmd.append(str(HERE / "win.py"))
+            cmd.append(str(script))
+            cmd += build_args(step, params, cfg)
+            jid = start_job(cmd, project_root(cfg), run_env(cfg), step["name"])
+            return self._json({"job": jid, "cmd": cmd})
+
+        if path == "/api/service":
+            body = self._body()
+            step = next((s for s in STEPS if s["id"] == body.get("step")), None)
+            if not step or "page" not in step:
+                return self._json({"error": "未知工具页"}, 400)
+            params = body.get("params") or {}
+            py = cfg.get("python") or sys.executable
+            cmd = [py, str(HERE / step["script"])]
+            cmd += build_args(step, params, cfg)
+            port = int(cfg.get("recorder_port" if step["page"] == "recorder" else "audition_port"))
+            url = start_service(cmd, project_root(cfg), run_env(cfg), step["page"], port)
+            return self._json({"url": url, "port": port})
+
+        if path == "/api/service/stop":
+            body = self._body()
+            name = body.get("page")
+            with SLOCK:
+                svc = SERVICES.get(name)
+                if svc and svc["proc"].poll() is None:
+                    svc["proc"].terminate()
+            return self._json({"ok": True})
+
+        return self._json({"error": "未知接口"}, 404)
+
+    def _serve_static(self, name):
+        p = (STATIC / name).resolve()
+        try:
+            p.relative_to(STATIC.resolve())
+        except ValueError:
+            return self._json({"error": "越界"}, 403)
+        if not p.is_file():
+            return self._json({"error": "找不到页面"}, 404)
+        types = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                 ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+        return self._send(200, p.read_bytes(), types.get(p.suffix, "application/octet-stream"))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="开口 · 可视化控制台")
+    ap.add_argument("--port", type=int, default=8787)
+    ap.add_argument("--host", default="127.0.0.1")
+    a = ap.parse_args()
+    STATIC.mkdir(exist_ok=True)
+    cfg = load_config()
+    if not CONFIG_PATH.exists():
+        save_config(cfg)
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    print(f"开口控制台已启动：http://{a.host}:{a.port}")
+    print(f"工作目录：{project_root(cfg)}")
+    print(f"Python：{cfg['python']}")
+    print("按 Ctrl+C 停止")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止")
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    main()
