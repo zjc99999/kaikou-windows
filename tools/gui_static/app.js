@@ -233,10 +233,17 @@ async function autofill() {
 }
 
 let scriptTool = { src: '', lines: [], out: '' };
+function projectScriptOut() {
+  // 拆好的稿子存到当前项目根目录；没建工程就存工作目录根的 script.txt
+  const d = META && META.discover;
+  const pd = d && d.project_dir;
+  return pd ? (pd.replace(/\\/g, '/') + '/script.txt') : 'script.txt';
+}
 async function openScriptTool() {
   $('#scriptModal').classList.add('on');
   const cur = $('#p_script') && $('#p_script').value;
   $('#scrSource').value = cur || '';
+  $('#scrOut').value = projectScriptOut();
   $('#scrResult').innerHTML = '<div class="hint">先选一个 .txt 稿子（可以是整段文字），点「拆句预览」。</div>';
   $('#scrMsg').textContent = '';
   scriptTool = { src: '', lines: [], out: '' };

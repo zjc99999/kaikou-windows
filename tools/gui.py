@@ -92,7 +92,7 @@ def P(key, kind="text", flag=None, default=None, options=None, help="", required
 
 # 表单里显示中文名，不再让用户猜 script / voodir 这些参数名
 PLABELS = {
-    "reads": "照稿录音", "free": "没稿子的录音", "out": "输出目录", "script": "稿子 txt", "lang": "语言",
+    "reads": "照稿录音", "free": "没稿子的录音", "out": "输出目录", "script": "项目文字稿 txt", "lang": "语言",
     "rate": "语速倍率", "lufs": "目标响度", "wpe": "去混响", "ref": "参考段 wav",
     "takes": "每句遍数", "hint": "听写提示词", "like": "对照真录音", "voiceprint": "声纹 wav",
     "ref_tempo": "参考变速", "save_voice": "存 voice.json", "voice": "载入 voice.json",
@@ -131,7 +131,7 @@ FIELD_HINTS = {
     "audition_port": (None, "8766"),
     "env_extra": (None, "HF_ENDPOINT=https://hf-mirror.com"),
     # 步骤参数（通用）
-    "script": ("file", "ref/script_zh.txt（一句一行；整段文字会自动拆句）"),
+    "script": ("file", "projects/<当前工程>/script.txt（这一期的文字稿，一句一行；整段文字会自动拆句）"),
     "reads": ("files_multi", "ref/raw/S1_1.wav, ref/raw/S1_2.wav（照稿念的 S 系列）"),
     "free": ("files_multi", "ref/raw/F_1.wav（没稿子、随便说的录音）"),
     "ref": ("file", "ref/ref.wav（参考清理挑出的干净参考段）"),
@@ -262,7 +262,7 @@ STEPS = [
          P("reads", "files_multi", help="照稿念的录音（S1/S2…）；一键填充只挑这些", required=True),
          P("free", "files_multi", "--free", help="没稿子、随便说的录音（F*）；用识别结果当稿"),
          P("out", "text", "--out", help="输出目录（ref/）", required=True),
-         P("script", "file", "--script", help="对照稿 txt（整段文字也可，会自动拆句；别选文件夹）"),
+         P("script", "file", "--script", help="本项目的文字稿（用稿子助手拆好句；整段文字也会自动拆；别选文件夹）"),
          P("lang", "select", "--lang", "{{lang}}", ["zh", "en"], "语言"),
          P("top", "number", "--top", "3", None, "参考条数"),
          P("rate", "number", "--rate", help="语速倍率"),
@@ -271,7 +271,7 @@ STEPS = [
      ]},
     {"id": "voice", "name": "3 · 克隆配音", "script": "voice.py", "via_win": True,
      "desc": "逐句生成，每句多遍。参数与命令行完全一致，输出到 vo/takes/，选好的定稿进 vo/lines/。", "params": [
-         P("script", "file", help="稿子 txt（一句一行）", required=True),
+         P("script", "file", help="本项目的文字稿（一句一行，由稿子助手生成在项目文件夹），一键填充自动带入", required=True),
          P("out", "text", help="输出目录（vo/）", required=True),
          P("ref", "file", "--ref", help="参考段 wav"),
          P("takes", "number", "--takes", "{{takes}}", None, "每句遍数"),
@@ -294,7 +294,7 @@ STEPS = [
      ]},
     {"id": "lint", "name": "4 · 稿子检查", "script": "lint_script.py", "via_win": True,
      "desc": "【可选】按人话规矩查稿子：句长、成语、语气词、AI 腔等。发现毛病趁早改。", "params": [
-         P("script", "file", help="稿子 txt", required=True),
+         P("script", "file", help="本项目的文字稿（稿子助手生成，一键填充自动带入）", required=True),
          P("cps", "number", "--cps", help="每秒字数阈值"),
          P("max_line", "number", "--max-line", help="单句最大字数"),
          P("max_breath", "number", "--max-breath", help="单口气最大字数"),
@@ -309,7 +309,7 @@ STEPS = [
      ]},
     {"id": "align", "name": "6 · 对齐时间轴", "script": "timeline.py", "via_win": True,
      "desc": "【配合变速/停顿】给变速后的句子重新对齐，产出 align/ 供「停顿规整」用。不做变速/停顿可跳过。", "params": [
-         P("script", "file", help="稿子 txt", required=True),
+         P("script", "file", help="本项目的文字稿（稿子助手生成，一键填充自动带入）", required=True),
          P("voodir", "dir", help="变速后的配音目录（如 vo/fast，里面要有 lines/）", required=True, label="配音目录"),
          P("out", "text", help="输出对齐 json（如 vo/fast/tl_align.json）", required=True),
          P("speech_gap", "flag", "--speech-gap", help="停顿按听到的空白算（配合停顿规整，勾上）"),
@@ -324,7 +324,7 @@ STEPS = [
      ]},
     {"id": "timeline", "name": "8 · 最终时间轴", "script": "timeline.py", "via_win": True,
      "desc": "【收口·交付】把挑好的句子拼成整条旁白 vo/narration.wav，并给每个字标时间，产出 timeline.json。做到这一步旁白就能用了。", "params": [
-         P("script", "file", help="稿子 txt", required=True),
+         P("script", "file", help="本项目的文字稿（稿子助手生成，一键填充自动带入）", required=True),
          P("voodir", "dir", help="配音目录：没后期填 vo/、变速填 vo/fast、又规整填 vo/paced", required=True, label="配音目录"),
          P("out", "text", help="输出 timeline.json 路径", required=True),
          P("wav", "file", "--wav", help="整条旁白 wav（如 vo/narration.wav）"),
@@ -447,6 +447,14 @@ def active_project_dir(cfg):
         return None
     d = (projects_root(cfg) / name).resolve()
     return d if d.is_dir() else None
+
+
+def project_script_path(cfg):
+    """这一期工程的正式稿路径：有工程就是 projects/<工程>/script.txt，
+    没工程退回工作目录根的 script.txt。稿子助手拆句后默认存这里。"""
+    proj = active_project_dir(cfg)
+    target = (proj / "script.txt") if proj else (project_root(cfg) / "script.txt")
+    return _rel(target, project_root(cfg))
 
 
 def _proj_rel(p, cfg):
@@ -1118,7 +1126,8 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     return self._json({"error": f"读取失败：{e}"}, 400)
             lines = split_script_lines(text, cfg.get("lang", "zh"))
-            out = body.get("out") or ""
+            # 默认存到当前工程的根目录（script.txt）；没工程则工作目录根。
+            out = body.get("out") or project_script_path(cfg)
             if out:
                 op = safe_path(out, cfg)
                 if op is None:

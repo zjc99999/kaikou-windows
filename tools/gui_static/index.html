@@ -346,13 +346,13 @@
   <div class="box">
     <div class="top"><b>📝 稿子助手 · 整段文字拆成一句一行</b><button class="btn" id="scrClose" style="margin-left:auto">关闭</button></div>
     <div style="padding:14px 16px;overflow:auto">
-      <div class="hint">参考清理、克隆都要求稿子「一句一行」。整段文字粘进来或选个 txt，点拆句预览，确认后保存。</div>
+      <div class="hint">稿子就是<b>本项目的文字稿</b>。参考清理、克隆都要求它「一句一行」：整段文字粘进来或选个 txt，点拆句预览，确认后保存。<b>拆好的稿子会自动存到当前项目文件夹里</b>，保存后「一键填充」就会把它填进「稿子 txt」栏。</div>
       <div class="row mt">
         <input id="scrSource" type="text" placeholder="稿子 txt 路径（可点「选择文件」）" style="flex:1">
         <button class="btn" id="scrPick">选择文件…</button>
       </div>
       <div class="row mt">
-        <input id="scrOut" type="text" value="ref/script.txt" placeholder="保存为（相对工作目录）" style="flex:1">
+        <input id="scrOut" type="text" placeholder="保存位置（默认：当前项目的 script.txt）" style="flex:1">
         <button class="btn" id="scrPreview">拆句预览</button>
         <button class="btn primary" id="scrSave">拆句并保存</button>
       </div>
