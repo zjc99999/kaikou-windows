@@ -233,11 +233,14 @@
           <span class="node n0">0 环境检查</span><span class="arrow">→</span>
           <span class="node n1">1 录音<br><small>ref/raw/</small></span><span class="arrow">→</span>
           <span class="node n2">2 参考清理<br><small>ref.wav + like/</small></span><span class="arrow">→</span>
-          <span class="node n3">3 克隆配音<br><small>vo/lines/ 逐句</small></span>
+          <span class="node n4">3 稿子检查<br><small>克隆前改稿</small></span>
+        </div>
+        <div class="flow-row center"><span class="down">↓</span></div>
+        <div class="flow-row">
+          <span class="node n3">4 克隆配音<br><small>vo/lines/ 逐句</small></span>
         </div>
         <div class="flow-row center"><span class="down">↓ 挑满意度（·盲听挑句，可选）</span></div>
         <div class="flow-row">
-          <span class="node n4">4 稿子检查<br><small>可选</small></span><span class="arrow">→</span>
           <span class="node n5">5 变速不变调<br><small>可选 → vo/fast/</small></span><span class="arrow">→</span>
           <span class="node n6">6 对齐时间轴<br><small>配套 → align/</small></span><span class="arrow">→</span>
           <span class="node n7">7 停顿规整<br><small>可选 → vo/paced/</small></span>
@@ -257,7 +260,7 @@
         <b>为什么「时间轴」要做两次？</b> 其实第一次（步骤 6「对齐时间轴」）不算完整时间轴，只是给「停顿规整」算每个字的时间用的中间产物；真正交付用的 <code>timeline.json</code> 和整条旁白，是步骤 8「最终时间轴」在<b>所有音频处理都做完之后</b>一次生成的。因为变速、规整都会改变每句的真实时长，早拼的旁白和早算的时间轴就作废了。
       </div>
       <div class="note">
-        <b>不做后期可以吗？</b> 可以。直接 1→2→3→(挑句)→8，步骤 8 的「配音目录」填 <code>vo/</code>，跑完得到 <code>timeline.json</code> + <code>vo/narration.wav</code>，旁白就能用了，4–7 全部跳过。
+        <b>不做后期可以吗？</b> 可以。直接 1→2→3(改稿)→4(克隆)→(挑句)→8，步骤 8 的「配音目录」填 <code>vo/</code>，跑完得到 <code>timeline.json</code> + <code>vo/narration.wav</code>，旁白就能用了，5–7 全部跳过。「稿子检查」放克隆前做，是因为文字的毛病现在改只要改 txt，配完再改就得整句重配。
       </div>
       <div class="note">
         <b>多音字检查的意义？</b> TTS 常把「行 / 重 / 乐」等多音字念错，而普通语音识别回听时会「按上下文猜对字」，比对文字发现不了。这一步用 Whisper 给每种读法逐一打分，把可疑处缩小到几处让你<b>用耳朵复核</b>。它只是辅助、有误报，写稿时避开多音字更稳。可得知：这一步<b>不影响旁白本身</b>，只出一份检查报告。
@@ -269,11 +272,11 @@
       <ol style="line-height:2">
         <li><b>配置页</b>：确认 Python 和 ComfyUI 路径（本机已默认填好），点保存。<b>0 环境检查</b>点一下，看到「没有问题」再往下。</li>
         <li><b>1 录音</b>：点「打开工具页」，按清单逐条念。录完不用整理，文件自动进 ref/raw/。</li>
-        <li><b>稿子助手</b>：如果稿子是整段文字，在「2 参考清理」或「3 克隆配音」页点「📝 稿子助手」，拆成一句一行。</li>
+        <li><b>稿子助手</b>：在任意步骤点「📝 稿子助手」，把整段文字拆成一句一行，存到当前工程的 script.txt。</li>
         <li><b>2 参考清理</b>：点「✨ 一键填充」（自动挑照稿念的录音、填好对照稿）→ 运行。产出干净的 ref.wav 和 like/。</li>
-        <li><b>3 克隆配音</b>：点「一键填充」（自动填 ref.wav、稿子、like 目录）→ 运行。每句生成多遍到 vo/takes/，挑好的进 vo/lines/。</li>
+        <li><b>3 稿子检查</b>（克隆前先做）：点「一键填充」→ 运行，看日志里的 AI 腔/书面腔毛病，<b>趁没克隆先把稿子改好</b>，报告存进工程根目录。改了要重配，所以改在前面最省事。</li>
+        <li><b>4 克隆配音</b>：点「一键填充」（自动填 ref.wav、稿子、like 目录）→ 运行。每句生成多遍到 vo/takes/，挑好的进 vo/lines/。</li>
         <li><b>· 盲听挑句</b>（可选）：打开盲听页从 vo/takes 挑出满意的一遍。</li>
-        <li><b>4 稿子检查</b>（可选）：查 AI 腔，发现毛病趁早改，改了要重配。</li>
         <li><b>后期（5–7，全可选）</b>：想快一点做「5 变速」→「6 对齐时间轴」→「7 停顿规整」；都不做就直接跳到 8。注意变速/停顿填的是<b>配音目录</b>不是 wav。</li>
         <li><b>8 最终时间轴</b>：点「一键填充」（自动指向最后那级配音目录）→ 运行。产出 <code>timeline.json</code> 和整条旁白 <code>vo/narration.wav</code>。<b>到这就能交付了。</b></li>
         <li><b>· 多音字检查 / · 音效</b>（可选）：想要质检报告或加场景音效再做，不影响的旁白已可用。</li>

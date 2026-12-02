@@ -7,7 +7,9 @@
 （从《卡字》的同名工具改来）
 """
 import argparse
+import io
 import re
+import sys
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
@@ -17,8 +19,22 @@ ap.add_argument("--max-line", type=int, default=16, help="字幕每行最多几�
 ap.add_argument("--max-breath", type=int, default=22, help="两个标点之间最多几个字")
 ap.add_argument("--idioms", default="", help="成语俗语清单，一行一个；查一段里是不是超过一处")
 ap.add_argument("--tics", default="然后,的话,就是", help="要数的口头禅，逗号分开")
+ap.add_argument("--report", default="", help="把检查结果同时写进这个 txt（便于留档 / 改稿前后对比）")
 a = ap.parse_args()
 said = []
+
+# 一边照常打印到日志，一边把全部输出收进内存，最后写进报告文件。
+_cap = io.StringIO()
+class _Tee:
+    def __init__(self, *streams):
+        self._streams = streams
+    def write(self, s):
+        for st in self._streams:
+            st.write(s)
+    def flush(self):
+        for st in self._streams:
+            st.flush()
+sys.stdout = _Tee(sys.__stdout__, _cap)
 
 UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9.\-']*|[㐀-鿿]")
 BREAK = "，。？！；：、,.?!;:"
@@ -177,3 +193,19 @@ print(f"书面单字 {book_hits} 处（应该是 0）")
 print(f"\n估算总长 {total / 60:.2f} 分钟（语速按每秒 {a.cps} 字，含停顿和空当）")
 for k, v in sec_t.items():
     print(f"  {k or '(开头)'}: {v:.0f} 秒")
+
+# 报告留档：把上面所有输出一并写进 --report 指定的 txt（默认不写）。
+if a.report:
+    rp = Path(a.report)
+    rp.parent.mkdir(parents=True, exist_ok=True)
+    header = (
+        f"稿子检查报告\n"
+        f"文字稿：{a.script}\n"
+        f"检查时间：{__import__('datetime').datetime.now():%Y-%m-%d %H:%M:%S}\n"
+        f"参数：语速 {a.cps} 字/秒，每行最多 {a.max_line} 字，一口气最多 {a.max_breath} 字，"
+        f"口头禅[{a.tics}]\n"
+        f"{'=' * 50}\n"
+    )
+    rp.write_text(header + _cap.getvalue(), "utf-8")
+    sys.stdout = sys.__stdout__
+    print(f"\n检查报告已写入：{rp}")

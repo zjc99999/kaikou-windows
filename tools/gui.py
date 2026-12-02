@@ -183,6 +183,7 @@ FIELD_OVERRIDES = {
     ("voice", "out"): ("dir", "vo（输出目录：takes/ / lines/ / cache/ 放这里）"),
     ("recorder", "out"): ("dir", "ref/raw（录音输出目录）"),
     ("polyphone", "out"): ("dir", "polyphone（输出目录）"),
+    ("lint", "report"): ("file", "lint_report.txt（检查报告，默认存项目根）"),
     ("timeline", "out"): ("file", "timeline.json（最终时间轴输出文件）"),
     ("align", "out"): ("file", "vo/fast/tl_align.json（对齐结果，给停顿规整用）"),
     ("align", "voodir"): ("dir", "vo/fast（变速后的配音目录，里面要有 lines/）"),
@@ -209,13 +210,13 @@ ADVANCED_KEYS = {
 }
 
 
-# 步骤编号：主线 1→8，最后一个「最终时间轴」是交付前的收口；工具/可选步骤用 · 前缀（不计序号）。
-# 编号即依赖顺序：克隆→挑句→(改稿)→(变速→对齐→停顿)→最终时间轴→(多音字/音效)→交付。
+# 步骤编号：主线 0→8，最后一个「最终时间轴」是交付前的收口；工具/可选步骤用 · 前缀（不计序号）。
+# 编号即依赖顺序：录音→参考清理→稿子检查(克隆前改稿)→克隆→挑句→(变速→对齐→停顿)→最终时间轴→(多音字/音效)→交付。
 STEP_GUIDE = {
     "recorder": "① 点「打开工具页」，按清单逐条录，实时看底噪和信噪比 → ② 录完不用手动整理，下一步「参考清理」会自动发现 ref/raw。",
     "ref_prep": "① 点「一键填充」：只挑「照稿念」的 S 系列录音填入「照稿录音」，R1 房间声 / V 对照句 / F 随便说不进这一栏（F 会单独放进「没稿子的录音」）→ ② 核对对照稿 → ③ 点运行。整段文字稿也能直接用（自动拆句）；输出目录填 ref。只产出「参考条数」个参考段（默认 3，且文字互不重复），其余念对的句子放进 like/ 当对照。",
-    "voice": "① 点「一键填充」（会自动找 ref.wav、ref/like/、稿子）→ ② 点运行。想让声音更像，把真录音放进 ref/like/ 后重新填充。",
-    "lint": "检查稿子是否像人话。直接填 script.txt 运行。AI 味不只在声音里，也在文字里。",
+    "lint": "【克隆前先做】① 点「一键填充」（填好稿子，检查报告默认存 lint_report.txt）→ ② 点运行。看日志里的毛病提示，趁还没克隆先把稿子改成人话——改完再克隆，省得配完重配。报告也会留档，方便改稿前后对比。",
+    "voice": "① 点「一键填充」（会自动找 ref.wav、ref/like/、稿子）→ ② 点运行。建议先做完「稿子检查」把文字改好再克隆。想让声音更像，把真录音放进 ref/like/ 后重新填充。",
     "audition": "候选目录填 vo/takes，点「打开工具页」在浏览器里盲听挑版本——先挑念对的，再挑最像你的。",
     "tempo": "【可选·变速】①「输入配音目录」选 vo/（里面要有 lines/ 子目录，是「克隆配音」的产物）→ ②「输出配音目录」填 vo/fast（脚本自动新建）→ ③ 倍率 1.1 = 快 10%。注意：这里填的是目录，不是 wav 文件！填 wav 会被当成目录建出空文件夹。变速后 vocals 时长变了，要接着跑「对齐时间轴」再跑「最终时间轴」。",
     "align": "【配合变速/停顿】这一步给「变速后」的句子重新对齐，生成 align/ 给「停顿规整」用。输入配音目录填 vo/fast，输出 timeline.json 填 vo/fast/tl_align.json，勾上 speech-gap。不做变速/停顿的话可跳过。",
@@ -232,7 +233,7 @@ STEP_WHY = {
     "ref_prep": "原始录音不能直接当模板：有底噪、有停顿、有念错的句子。这一步用 Whisper 找出「连着念对、6.5–15 秒」的一段当参考 ref.wav（它的文字 ref.txt 必须一字不差，否则会克隆出错误的字音），其余句子切成 like/ 当「像不像你」的对照。语言按稿子自动判定，吻合度太低会直接失败，不会给你一个废参考。",
     "voice": "逐句生成、每句多遍，是因为 TTS 每遍的读音和语气都不一样。挑句子时先挑「念对了」（没有错字、多音字），再挑「像你」（拿 like/ 比对声纹），最后挑「音高协调」。原版实测三个模型的声纹相似度都在 0.96–0.99，区分不出好坏，所以一定要用耳朵盲听，别只看数字。这一步只产出 vo/lines/ 的逐句定稿，还不是整条旁白。",
     "audition": "盲听是为了不被「先看编号」带偏。把几遍打乱顺序只听声音，才是真正挑出最自然、最像你的那句。",
-    "lint": "AI 味不只在声音里，也在文字里。这一步按人话规矩查稿子（句长、成语、语气词、AI 腔），先让稿子像人话，再让声音像人。发现稿子的毛病要趁早改——不然配完了再改，得重配。",
+    "lint": "AI 味不只在声音里，也在文字里。这一步按人话规矩查稿子（句长、成语、语气词、AI 腔），先让稿子像人话，再让声音像人。放在克隆之前：文字的毛病现在改只要改 txt，配完了再改就得整句重配。检查结果写进 lint_report.txt 留档，改稿前后可以对比。",
     "tempo": "语速差一点，用变速不变调微调（不改音高），比重新生成整段更省事——重新生成可能就把好不容易念对的那遍弄丢了。倍率 1.1 = 快 10%。变速改了每句时长，所以后面的时间轴要重算。",
     "align": "变速后每句的长短变了，原来对齐出来的字时间就不准了。「停顿规整」要靠每个字的时间去量句内逗号、句尾该停多久，所以必须先用这一步给变速后的句子重新对齐，产出 align/ 给它用。不做变速/停顿就不需要它。",
     "pace": "配音模型每句开头结尾自带的静音长短不一，逗号有时一口气念过去、有时拖很久。这一步只动静音不动念出来的声音：按对齐到的字时间，把句内标点和句首句尾的空白修到该有的长度。规整完还是逐句，要再跑「最终时间轴」才拼成整条。",
@@ -269,7 +270,17 @@ STEPS = [
          P("lufs", "number", "--lufs", "-23.0", None, "目标响度"),
          P("wpe", "flag", "--wpe", help="回声重时勾上，做 WPE 去混响"),
      ]},
-    {"id": "voice", "name": "3 · 克隆配音", "script": "voice.py", "via_win": True,
+    {"id": "lint", "name": "3 · 稿子检查", "script": "lint_script.py", "via_win": True,
+     "desc": "【克隆前先做】按人话规矩查稿子：句长、成语、语气词、AI 腔等。文字里的毛病趁早改，改完再克隆，省得配完重配。", "params": [
+         P("script", "file", help="本项目的文字稿（稿子助手生成，一键填充自动带入）", required=True),
+         P("report", "text", "--report", help="检查报告 txt（一键填充默认存项目根 lint_report.txt，便于留档对比）"),
+         P("cps", "number", "--cps", help="每秒字数阈值"),
+         P("max_line", "number", "--max-line", help="单句最大字数"),
+         P("max_breath", "number", "--max-breath", help="单口气最大字数"),
+         P("idioms", "file", "--idioms", help="成语表"),
+         P("tics", "file", "--tics", help="口头禅表"),
+     ]},
+    {"id": "voice", "name": "4 · 克隆配音", "script": "voice.py", "via_win": True,
      "desc": "逐句生成，每句多遍。参数与命令行完全一致，输出到 vo/takes/，选好的定稿进 vo/lines/。", "params": [
          P("script", "file", help="本项目的文字稿（一句一行，由稿子助手生成在项目文件夹），一键填充自动带入", required=True),
          P("out", "text", help="输出目录（vo/）", required=True),
@@ -291,15 +302,6 @@ STEPS = [
     {"id": "audition", "name": "· 盲听挑句", "script": "audition/server.py", "via_win": False,
      "page": "audition", "desc": "工具页：在浏览器里打乱顺序、藏名字，从 vo/takes 里挑出最自然的那遍。", "params": [
          P("round", "dir", help="候选 wav 所在文件夹（如 vo/takes）", required=True, label="候选目录"),
-     ]},
-    {"id": "lint", "name": "4 · 稿子检查", "script": "lint_script.py", "via_win": True,
-     "desc": "【可选】按人话规矩查稿子：句长、成语、语气词、AI 腔等。发现毛病趁早改。", "params": [
-         P("script", "file", help="本项目的文字稿（稿子助手生成，一键填充自动带入）", required=True),
-         P("cps", "number", "--cps", help="每秒字数阈值"),
-         P("max_line", "number", "--max-line", help="单句最大字数"),
-         P("max_breath", "number", "--max-breath", help="单口气最大字数"),
-         P("idioms", "file", "--idioms", help="成语表"),
-         P("tics", "file", "--tics", help="口头禅表"),
      ]},
     {"id": "tempo", "name": "5 · 变速不变调", "script": "tempo.py", "via_win": True,
      "desc": "【可选后期】整体快一点/慢一点，不改音高。输入输出都是「配音目录」（含 lines/），不是 wav 文件。", "params": [
@@ -788,6 +790,8 @@ def autofill(step_id, cfg):
         s["wav"] = wav or first("vo_wavs")
     elif step_id == "lint":
         s["script"] = first("scripts")
+        # 检查报告默认存到项目根，便于改稿前后对比留档
+        s["report"] = pout("lint_report.txt")
     elif step_id == "tempo":
         # 变速是流水线第一步：vo/ → vo/fast。src/dst 都是「配音目录」（含 lines/），
         # 不是 wav 文件！填 wav 会被当成目录建出一堆空文件夹。
