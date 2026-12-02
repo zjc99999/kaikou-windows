@@ -77,12 +77,21 @@ function fieldHTML(f, val) {
     return `<div class="field"><label>${esc(f.label)}</label>
       <textarea id="${id}">${esc(val || '')}</textarea><div class="fh">${esc(f.help)}</div></div>`;
   }
+  // 路径类配置也加浏览按钮（file=选具体文件，dir=选目录）
+  if (f.pathkind) {
+    return `<div class="field"><label>${esc(f.label)}</label>
+      <div class="picker"><input id="${id}" type="text" value="${esc(val == null ? '' : val)}">
+      <button class="btn picker-btn" data-key="${f.key}" data-kind="${esc(f.pathkind)}" data-multi="false" data-scope="cfg">浏览…</button></div>
+      <div class="fh">${esc(f.help)}</div></div>`;
+  }
   return `<div class="field"><label>${esc(f.label)}</label>
     <input id="${id}" type="text" value="${esc(val == null ? '' : val)}">
     <div class="fh">${esc(f.help)}</div></div>`;
 }
 function renderConfig() {
   $('#configFields').innerHTML = META.config_fields.map(f => fieldHTML(f, META.config[f.key])).join('');
+  $$('#configFields .picker-btn').forEach(b =>
+    b.addEventListener('click', () => openPicker(b.dataset.key, b.dataset.kind, b.dataset.multi === 'true', b.dataset.scope)));
   renderCfgView();
 }
 function renderCfgView() {
@@ -180,7 +189,7 @@ function renderStep() {
   }
   $('#stepFields').innerHTML = html;
 
-  $$('.picker-btn').forEach(b => b.addEventListener('click', () => openPicker(b.dataset.key, b.dataset.kind, b.dataset.multi === 'true')));
+  $$('#stepFields .picker-btn').forEach(b => b.addEventListener('click', () => openPicker(b.dataset.key, b.dataset.kind, b.dataset.multi === 'true', b.dataset.scope)));
   $('#btnOpenPage').style.display = s.page ? '' : 'none';
   $('#btnAutofill').style.display = s.params.length ? '' : 'none';
   $('#btnScriptTool').style.display = (s.id === 'ref_prep' || s.id === 'voice' || s.id === 'lint' || s.id === 'timeline') ? '' : 'none';
@@ -329,8 +338,14 @@ async function stopPage() {
 }
 
 /* ---------- 文件浏览器 ---------- */
+// 输入框 id：步骤参数是 p_<key>，配置页是 cfg_<key>（由 picker.scope 区分）
+function inputEl(key) { return $('#' + (picker.scope === 'cfg' ? 'cfg_' : 'p_') + key); }
 function paramLabel(key) {
-  for (const p of currentStep.params) if (p.key === key) return p.label || key;
+  if (picker.scope === 'cfg') {
+    const f = META.config_fields.find(f => f.key === key);
+    return f ? f.label : key;
+  }
+  for (const p of (currentStep ? currentStep.params : [])) if (p.key === key) return p.label || key;
   return key;
 }
 function pathBasename(v) {
@@ -338,8 +353,8 @@ function pathBasename(v) {
   const i = Math.max(v.lastIndexOf('/'), v.lastIndexOf('\\'));
   return i >= 0 ? v.slice(i + 1) : v;
 }
-function startDirFor(key) {
-  const el = $('#p_' + key);
+function startDirFor(key, scope) {
+  const el = $('#' + (scope === 'cfg' ? 'cfg_' : 'p_') + key);
   const v = el ? el.value.trim() : '';
   const i = Math.max(v.lastIndexOf('/'), v.lastIndexOf('\\'));
   return i >= 0 ? v.slice(0, i) : '';
@@ -348,10 +363,10 @@ function joinPath(dir, name) {
   const sep = (dir.includes('/') && !dir.includes('\\')) ? '/' : '\\';
   return dir.replace(/[\\\/]+$/, '') + sep + name;
 }
-function openPicker(key, kind, multi) {
-  const el = $('#p_' + key);
+function openPicker(key, kind, multi, scope) {
+  const el = $('#' + (scope === 'cfg' ? 'cfg_' : 'p_') + key);
   const base = kind === 'out' ? pathBasename(el ? el.value : '') : '';
-  picker = { target: key, kind, multi, selected: [], basename: base };
+  picker = { target: key, kind, multi, selected: [], basename: base, scope: scope || 'step' };
   const titles = { dir: '选择目录', file: '选择文件', out: '选择输出位置' };
   $('#pickTitle').textContent = (titles[kind] || '选择') + ' · ' + paramLabel(key);
   $('#pickChoose').textContent = kind === 'dir' ? '选择当前目录'
@@ -365,7 +380,7 @@ function openPicker(key, kind, multi) {
                 : '双击进入目标目录，点「确定」填入当前目录路径。')
         : (multi ? '单击文件可多选，或点「全选本目录文件」；选完点「确定」。' : '单击文件即选中，再点「确定」；双击也可直接选中。'));
   $('#picker').classList.add('on');
-  browse(kind === 'out' ? startDirFor(key) : '');
+  browse(kind === 'out' ? startDirFor(key, picker.scope) : (el && el.value.trim() ? startDirFor(key, picker.scope) : ''));
 }
 async function browse(path) {
   // pickList 必须是 table/tbody，否则浏览器会剥离 tr/td，导致无法选中文件
@@ -431,7 +446,7 @@ function selectAllFiles() {
   $('#pickMsg').textContent = `已选 ${files.length} 个文件（点「确定」写入）`;
 }
 function applySelection() {
-  const input = $('#p_' + picker.target);
+  const input = picker.target ? inputEl(picker.target) : null;
   if (!input || !picker.selected.length) return;
   input.value = picker.selected.join(', ');
 }
@@ -490,18 +505,18 @@ function bind() {
   $('#pickClear').addEventListener('click', () => {
     if (scriptPickerMode) { $('#scrSource').value = ''; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
     picker.selected = []; highlight();
-    if (picker.target) $('#p_' + picker.target).value = '';
+    if (picker.target) inputEl(picker.target).value = '';
     $('#pickMsg').textContent = '已清空';
   });
   // 确定按钮：文件模式用选中的文件；目录模式用当前目录；输出模式用选中文件或「当前目录/原文件名」
   $('#pickChoose').addEventListener('click', () => {
     if (scriptPickerMode) { $('#scrSource').value = $('#pickHere').textContent; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
-    if (picker.kind === 'dir') { if (picker.target) $('#p_' + picker.target).value = $('#pickHere').textContent; }
+    if (picker.kind === 'dir') { if (picker.target) inputEl(picker.target).value = $('#pickHere').textContent; }
     else if (picker.kind === 'out') {
       if (picker.selected.length) { applySelection(); }  // 选中了已有文件，覆盖它
       else if (picker.target) {
         const dir = $('#pickHere').textContent;
-        $('#p_' + picker.target).value = picker.basename ? joinPath(dir, picker.basename) : dir;
+        inputEl(picker.target).value = picker.basename ? joinPath(dir, picker.basename) : dir;
       }
     }
     else { if (!picker.selected.length) { $('#pickMsg').textContent = '请先单击选中一个文件'; return; } applySelection(); }

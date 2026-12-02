@@ -42,21 +42,21 @@ DEFAULT_CONFIG = {
 }
 
 CONFIG_FIELDS = [
-    {"key": "python", "label": "Python 解释器", "type": "text",
+    {"key": "python", "label": "Python 解释器", "type": "text", "pathkind": "file",
      "help": "用来跑 tools 脚本的 Python。Windows 建议填 ComfyUI 内嵌的 python.exe。"},
-    {"key": "comfy_root", "label": "ComfyUI 根目录", "type": "text",
+    {"key": "comfy_root", "label": "ComfyUI 根目录", "type": "text", "pathkind": "dir",
      "help": "模型默认从 <此目录>/models 读取；兼容层用它做 KAIKOU_COMFY_ROOT。"},
-    {"key": "tts_model", "label": "Qwen3-TTS 模型路径", "type": "text",
+    {"key": "tts_model", "label": "Qwen3-TTS 模型路径", "type": "text", "pathkind": "dir",
      "help": "留空则用 models/Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-Base。"},
-    {"key": "aligner", "label": "ForcedAligner 模型路径", "type": "text",
+    {"key": "aligner", "label": "ForcedAligner 模型路径", "type": "text", "pathkind": "dir",
      "help": "留空则用 models/Qwen3-ASR/Qwen3-ForcedAligner-0.6B。"},
-    {"key": "whisper", "label": "Whisper 模型路径 (.pt)", "type": "text",
+    {"key": "whisper", "label": "Whisper 模型路径 (.pt)", "type": "text", "pathkind": "file",
      "help": "留空则用 models/stt/whisper/large-v3.pt。"},
     {"key": "lang", "label": "默认语言", "type": "select", "options": ["zh", "en"],
      "help": "配音与参考清理的默认语言。"},
     {"key": "takes", "label": "每句生成遍数", "type": "number",
      "help": "voice.py 默认每句生成几遍供挑选。"},
-    {"key": "project_dir", "label": "工作目录", "type": "text",
+    {"key": "project_dir", "label": "工作目录", "type": "text", "pathkind": "dir",
      "help": "放 script.txt、ref/、vo/ 的目录；界面里的相对路径都相对它。"},
     {"key": "recorder_port", "label": "录音页端口", "type": "number", "help": "录音工具页端口。"},
     {"key": "audition_port", "label": "盲听页端口", "type": "number", "help": "盲听工具页端口。"},
@@ -174,7 +174,7 @@ STEPS = [
     {"id": "timeline", "name": "6a · 逐字时间轴", "script": "timeline.py", "via_win": True,
      "desc": "把配音按字/词对齐，产出 timeline.json（画面用《卡字》时必需）。", "params": [
          P("script", "file", help="稿子 txt", required=True),
-         P("voodir", "text", help="配音目录（vo/）", required=True),
+         P("voodir", "dir", help="配音目录（vo/，里面要有 lines/）", required=True, label="配音目录"),
          P("out", "text", help="输出 timeline.json 路径", required=True),
          P("wav", "file", "--wav", help="整条旁白 wav"),
          P("lead", "number", "--lead", "1.6", None, "片头留白秒"),
@@ -225,7 +225,7 @@ STEPS = [
      ]},
     {"id": "audition", "name": "· 盲听挑版本", "script": "audition/server.py", "via_win": False,
      "page": "audition", "desc": "启动盲听页，在浏览器里打乱顺序、藏名字挑一版。", "params": [
-         P("round", "text", help="候选 wav 所在文件夹", required=True),
+         P("round", "dir", help="候选 wav 所在文件夹（如 vo/takes）", required=True, label="候选目录"),
      ]},
     {"id": "recorder", "name": "· 录音页", "script": "recorder/server.py", "via_win": False,
      "page": "recorder", "desc": "启动录音页，逐条录参考、实时看底噪和信噪比。", "params": [
