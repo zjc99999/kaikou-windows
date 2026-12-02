@@ -2,3 +2,10 @@ __pycache__/
 *.pyc
 .DS_Store
 *.bak
+
+# 本地 Python 环境与 skill 运行产物
+.venv/
+ref/
+vo/
+bench/
+work/

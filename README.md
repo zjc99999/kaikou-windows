@@ -30,7 +30,8 @@ python ~/.claude/skills/kaikou/tools/doctor.py
 
 ## 需要什么
 
-- 苹果芯片的 Mac（三个克隆模型通过 mlx-audio 本地运行；其他平台见 `tools/doctor.py` 给的替代办法）。
+- **苹果芯片的 Mac**：原装支持，三个克隆模型通过 mlx-audio 本地运行。
+- **Windows + NVIDIA 显卡**（已实测）：用 `tools/mlx_compat.py` 兼容层，复用本机 ComfyUI 的 Python 环境和模型，不需要 mlx-audio。所有 tools 脚本用 `python tools/win.py <脚本.py> <参数...>` 运行；模型默认从 `D:\Ai\ComfyUI_windows_portable\ComfyUI\models` 读取，可用环境变量覆盖。保真可用的是 Qwen3-TTS-12Hz-1.7B-Base（与原项目一致）；VoxCPM2 / LongCat-3.5B 与原项目版本不同，只接了接口。详见 `SKILL.md` 的"平台与 Python 环境"和 `tools/doctor.py`。
 - 大约 20 分钟的录音时间（手机语音备忘录就够）。
 - 不需要联网调用任何付费接口。
 

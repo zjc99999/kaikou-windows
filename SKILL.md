@@ -33,9 +33,19 @@ description: 开口：用开源模型克隆自己的声音，配出听不出 AI 
 
 ## 开工前
 
-1. 跑 `python tools/doctor.py`，看缺什么。三个克隆模型目前在苹果芯片的 Mac 上用 mlx-audio 实测过；别的平台按它给的替代办法走，并告诉用户。
+1. 跑 `python tools/doctor.py`，看缺什么。
 2. 问清楚（用户没说的才问）：旁白给什么片子用、大概多长、有没有现成的稿子、能不能录 20 分钟左右的参考。
 3. 录音用 `tools/recorder/`：浏览器打开，按提示一条一条录，页面会实时显示底噪和信噪比。
+
+### 平台与 Python 环境
+
+- **苹果芯片 Mac**：直接用系统 Python，靠 mlx-audio / mlx-whisper 跑，第一次会自动下载模型。
+- **Windows + NVIDIA（本机已实测）**：不用 mlx-audio，走 `tools/mlx_compat.py` 兼容层，复用本机 ComfyUI 的 Python 和模型，业务脚本一行不改。
+  - Python 用 `D:\Ai\ComfyUI_windows_portable\python_embeded\python.exe`。
+  - 所有 `tools/*.py` 都通过启动器跑：`python tools/win.py <脚本.py> <原参数...>`，例如 `python tools/win.py voice.py script.txt vo --ref ref.wav --lang zh`。
+  - 引擎：Qwen3-TTS（PyTorch 版）、Qwen3-ForcedAligner、openai-whisper；模型默认从 `D:\Ai\ComfyUI_windows_portable\ComfyUI\models` 读取，离线可用。
+  - 模型路径可用环境变量覆盖：`KAIKOU_COMFY_ROOT` / `KAIKOU_TTS_MODEL` / `KAIKOU_ALIGNER` / `KAIKOU_WHISPER`。
+  - 三个克隆引擎里，本机保真可用的是 **Qwen3-TTS-12Hz-1.7B-Base**（与原项目完全一致）；VoxCPM 本机是 VoxCPM2、LongCat 本机是 3.5B，与原项目的 1.5 / 1B 版本不同，只接了接口、不承诺复刻原来的实测效果。
 
 ```
 项目/
