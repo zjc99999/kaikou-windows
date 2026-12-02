@@ -416,7 +416,13 @@ def validate_run(step, params, cfg):
             else:
                 # 整段文字稿无需拦截：ref_prep.py 会自动按句末标点拆句。
                 try:
-                    p.read_text("utf-8")
+                    txt = p.read_text("utf-8")
+                    lang = params.get("lang") or cfg.get("lang")
+                    if lang in ("{{lang}}", None, ""):
+                        lang = cfg.get("lang")
+                    zh = len(re.findall(r"[一-鿿]", txt))
+                    if lang == "en" and zh > 20:
+                        errs.append(f"稿子是中文（检测到 {zh} 个汉字），但「语言」选的是 en。请在下方参数里把语言改成 zh，否则识别吻合度全不达标、找不到参考段。")
                 except Exception as e:
                     errs.append(f"对照稿读不了：{e}")
         reads = params.get("reads") or []

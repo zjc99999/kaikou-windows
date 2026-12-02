@@ -165,10 +165,8 @@ def script_lines(text):
         l = raw.strip()
         if not l or l.startswith(("#", "[")):
             continue
-        if EN:
-            parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", l) if p.strip()]
-        else:
-            parts = [p.strip() for p in re.split(r"(?<=[。？！；])", l) if p.strip()]
+        # 中英文句末标点都拆，避免语言选错时整段稿没被拆开（语言错配另有 ASR 问题，见下）
+        parts = [p.strip() for p in re.split(r"(?<=[。？！；])|(?<=[.!?])\s+", l) if p.strip()]
         out.extend(parts if len(parts) > 1 else [l])
     return out
 
