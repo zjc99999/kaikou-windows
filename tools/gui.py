@@ -54,7 +54,7 @@ CONFIG_FIELDS = [
      "help": "模型默认从 <此目录>/models 读取；兼容层用它做 KAIKOU_COMFY_ROOT。"},
     {"key": "tts_engine", "label": "声音引擎", "type": "select",
      "options": ["qwen", "voxcpm", "longcat"],
-     "help": "qwen=Qwen3-TTS（已充分验证，推荐）；voxcpm=VoxCPM2、longcat=LongCat-AudioDiT 3.5B（已接接口，保真度未与原版逐一比对）。切换引擎后建议删掉 vo/cache/ 再跑，避免复用旧声音。"},
+     "help": "qwen=Qwen3-TTS（已充分验证，推荐）；voxcpm=VoxCPM2、longcat=LongCat-AudioDiT 3.5B（已接接口，保真度未与原版逐一比对）。每个引擎的工程独立放在 projects/<引擎>/ 下，切换引擎不会串产物，方便同一稿子多引擎对比；切换后当前工程会自动取消激活，选回对应引擎再切换即可。"},
     {"key": "tts_model", "label": "Qwen3-TTS 模型路径", "type": "text", "pathkind": "dir",
      "help": "tts_engine=qwen 时用。留空则 models/Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-Base。"},
     {"key": "voxcpm_model", "label": "VoxCPM 模型路径", "type": "text", "pathkind": "dir",
@@ -443,17 +443,32 @@ def projects_root(cfg):
     return (pr if pr.is_absolute() else (project_root(cfg) / pr)).resolve()
 
 
+def engine_name(cfg):
+    """当前声音引擎名——工程目录的第一层，来自配置里的 tts_engine。"""
+    e = (cfg.get("tts_engine") or "qwen").strip().lower() or "qwen"
+    return re.sub(r"[^a-z0-9_-]", "_", e) or "qwen"
+
+
+def engine_root(cfg):
+    """当前引擎的工程根：projects/<引擎名>/。不同引擎各自一层，便于后期对比。"""
+    return (projects_root(cfg) / engine_name(cfg)).resolve()
+
+
 def active_project_dir(cfg):
-    """当前激活的工程目录；没激活返回 None。"""
+    """当前激活的工程目录；没激活返回 None。
+    优先当前引擎下的 projects/<引擎>/<名字>/；兼容旧格式 projects/<名字>/。"""
     name = (cfg.get("active_project") or "").strip()
     if not name:
         return None
-    d = (projects_root(cfg) / name).resolve()
-    return d if d.is_dir() else None
+    for cand in ((engine_root(cfg) / name), (projects_root(cfg) / name)):
+        d = cand.resolve()
+        if d.is_dir():
+            return d
+    return None
 
 
 def project_script_path(cfg):
-    """这一期工程的正式稿路径：有工程就是 projects/<工程>/script.txt，
+    """这一期工程的正式稿路径：有工程就是 projects/<引擎>/<工程>/script.txt，
     没工程退回工作目录根的 script.txt。稿子助手拆句后默认存这里。"""
     proj = active_project_dir(cfg)
     target = (proj / "script.txt") if proj else (project_root(cfg) / "script.txt")
@@ -478,26 +493,51 @@ def _valid_project_name(name):
 
 
 def project_list(cfg):
-    """列出已有工程（名字 + 是否有稿子）。
-    若 active_project 指向的目录已被用户手动删掉，视为「未初始化」，
-    并通过 stale_active 把那个失效的名字带回去给界面提示，不让界面显示一个不存在的工程。"""
-    root = projects_root(cfg)
+    """列出「当前引擎」下的工程（名字 + 是否有稿子）。
+    工程按 projects/<引擎>/<工程名>/ 分层：换引擎不会串产物，方便同一稿子多引擎对比。
+    若 active_project 不在当前引擎目录下，视为「未初始化」，用 stale_active / stale_in
+    把失效名字和它可能存在的其他引擎带回去给界面提示。"""
+    eroot = engine_root(cfg)
+    all_root = projects_root(cfg)
+    known = ("qwen", "voxcpm", "longcat")
     active = cfg.get("active_project", "") or ""
-    stale = ""
-    if active and not (root / active).is_dir():
+    stale, stale_in = "", []
+    if active and not active_project_dir(cfg):
         stale, active = active, ""
-    out = []
-    if not root.is_dir():
-        return {"root": str(root), "active": "", "stale_active": stale, "projects": out}
-    for d in sorted(root.iterdir(), key=lambda x: x.name.lower()):
-        if not d.is_dir() or d.name.startswith("."):
+        if all_root.is_dir():
+            for ed in sorted(all_root.iterdir(), key=lambda x: x.name.lower()):
+                if ed.is_dir() and (ed / active).is_dir():
+                    stale_in.append(ed.name)
+    out, seen = [], set()
+    for base, legacy in ((eroot, False), (all_root, True)):
+        if not base.is_dir():
             continue
-        scripts = [p.name for p in d.glob("*.txt")]
-        out.append({"name": d.name, "scripts": scripts[:5],
-                    "has_vo": (d / "vo").is_dir(),
-                    "has_timeline": (d / "timeline.json").is_file(),
-                    "active": d.name == active})
-    return {"root": str(root), "active": active, "stale_active": stale, "projects": out}
+        for d in sorted(base.iterdir(), key=lambda x: x.name.lower()):
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            # all_root 下 qwen/voxcpm/longcat 是引擎层目录，不是工程，别列进来
+            if legacy and d.name in known and base == all_root:
+                continue
+            if d.name in seen:
+                continue
+            seen.add(d.name)
+            scripts = [p.name for p in d.glob("*.txt")]
+            out.append({"name": d.name, "scripts": scripts[:5],
+                        "has_vo": (d / "vo").is_dir(),
+                        "has_timeline": (d / "timeline.json").is_file(),
+                        "active": d.name == active, "legacy": legacy})
+    engines, legacy = [], []
+    if all_root.is_dir():
+        for d in sorted(all_root.iterdir(), key=lambda x: x.name.lower()):
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            (legacy if d.name not in known else engines).append(d.name)
+    ap = active_project_dir(cfg)
+    return {"root": str(eroot), "all_root": str(all_root), "engine": engine_name(cfg),
+            "engines": engines, "legacy": legacy,
+            "active": active, "active_dir": str(ap) if ap else "",
+            "stale_active": stale, "stale_in": stale_in,
+            "projects": out}
 
 
 def init_project(cfg, name, script_text=None, script_path=None):
@@ -505,9 +545,9 @@ def init_project(cfg, name, script_text=None, script_path=None):
     ok, err = _valid_project_name(name)
     if not ok:
         return None, err
-    d = (projects_root(cfg) / name).resolve()
+    d = (engine_root(cfg) / name).resolve()
     if d.exists():
-        return None, f"工程「{name}」已存在"
+        return None, f"引擎「{engine_name(cfg)}」下的工程「{name}」已存在"
     try:
         (d / "vo").mkdir(parents=True, exist_ok=False)
         (d / "vo" / "lines").mkdir()
@@ -532,8 +572,8 @@ def init_project(cfg, name, script_text=None, script_path=None):
         return None, f"写入文字稿失败：{e}"
     cfg["active_project"] = name
     save_config(cfg)
-    return {"name": name, "dir": _proj_rel(d, cfg), "script": written,
-            "config": cfg}, None
+    return {"name": name, "engine": engine_name(cfg), "dir": _proj_rel(d, cfg),
+            "script": written, "config": cfg}, None
 
 
 def activate_project(cfg, name):
@@ -542,8 +582,8 @@ def activate_project(cfg, name):
         ok, err = _valid_project_name(name)
         if not ok:
             return None, err
-        if not (projects_root(cfg) / name).is_dir():
-            return None, f"找不到工程「{name}」"
+        if not (engine_root(cfg) / name).is_dir() and not (projects_root(cfg) / name).is_dir():
+            return None, f"引擎「{engine_name(cfg)}」下找不到工程「{name}」"
     cfg["active_project"] = name
     save_config(cfg)
     return {"active": name, "projects": project_list(cfg)}, None
@@ -577,8 +617,8 @@ def _rel(p, root):
 def discover(cfg):
     """扫工作目录里已有的稿子/录音/产物，给出可一键填充的路径。
 
-    有激活工程时：稿子(脚本)与各阶段产物(vo/timeline/polyphone)都从工程目录取，
-    参考声音(ref/、ref/raw/、ref/like/)仍是全局固定的，不随工程切换。
+    有激活工程时：稿子(脚本)与各阶段产物(vo/timeline/polyphone)都从
+    projects/<引擎>/<工程>/ 取，参考声音(ref/、ref/raw/、ref/like/)仍是全局固定的。
     """
     root = project_root(cfg)
     proj = active_project_dir(cfg)
@@ -713,7 +753,7 @@ def recording_index(cfg):
 def autofill(step_id, cfg):
     """按步骤给出建议参数；只填探测到的，不覆盖用户已有输入由前端决定。
 
-    有激活工程时：稿子/产物路径都带工程前缀（如 projects/我的工程/vo），
+    有激活工程时：稿子/产物路径都带工程前缀（如 projects/qwen/我的工程/vo），
     参考声音 ref/ 始终全局固定不带前缀。
     """
     d = discover(cfg)
@@ -1154,7 +1194,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/config":
             body = self._body()
+            old_engine = engine_name(cfg)
             cfg.update({k: v for k, v in body.items() if k in DEFAULT_CONFIG})
+            # 换引擎后当前工程若不在新引擎的目录下，自动取消激活（工程数据不删，
+            # 切回原引擎还能接着用），免得界面显示一个不属于当前引擎的工程。
+            if engine_name(cfg) != old_engine and cfg.get("active_project"):
+                if not active_project_dir(cfg):
+                    cfg["active_project"] = ""
             save_config(cfg)
             return self._json({"ok": True, "config": cfg})
 
