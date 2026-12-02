@@ -74,6 +74,10 @@
   .kbd{background:#f3f4f6;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font:12px Consolas}
   .pill{display:inline-block;background:#eef2ff;color:#4338ca;border-radius:10px;padding:1px 8px;font-size:11px;margin-left:6px}
   .guide{background:#fff8e6;border:1px solid #f5dfa6;border-left:4px solid #e0a800;border-radius:7px;padding:9px 12px;margin-bottom:13px;color:#7a5b00;font-size:13px;line-height:1.6}
+  .why{background:#eef4ff;border:1px solid #c7d9ff;border-left:4px solid var(--accent);border-radius:7px;padding:8px 12px;margin-bottom:13px;font-size:13px}
+  .why summary{cursor:pointer;color:var(--accent-d);font-weight:600}
+  .whytext{margin-top:8px;color:#334155;line-height:1.7}
+  .fidelity{background:#fdf2f8;border:1px solid #fbcfe8;border-left:4px solid #db2777;border-radius:7px;padding:8px 12px;margin-bottom:13px;color:#9d174d;font-size:12.5px;line-height:1.7}
   .adv{margin-top:12px;border-top:1px dashed var(--line);padding-top:9px}
   .adv summary{cursor:pointer;color:var(--muted);font-size:12.5px}
   .adv .fields{margin-top:10px}
@@ -112,6 +116,13 @@
           <h2 id="stepName">步骤</h2>
           <div class="desc" id="stepDesc"></div>
           <div class="guide" id="stepGuide" style="display:none"></div>
+          <details class="why" id="stepWhy" style="display:none">
+            <summary>💡 这一步到底在干嘛（原理，点开看）</summary>
+            <div class="whytext" id="stepWhyText"></div>
+          </details>
+          <div class="fidelity" id="stepFidelity" style="display:none">
+            <b>本机保真度说明：</b><span id="stepFidelityText"></span>
+          </div>
           <div class="fields" id="stepFields"></div>
           <div class="row mt">
             <button class="btn primary" id="btnRun">运行</button>
@@ -170,7 +181,8 @@
       <table class="files">
         <tr><th>报错 / 现象</th><th>原因与解决</th></tr>
         <tr><td>PermissionError: 'ref\\raw' / IsADirectoryError</td><td>对照稿或稿子选成了文件夹。请用「📝 稿子助手」把整段文字拆成一句一行的 txt，再选这个 txt 文件。</td></tr>
-        <tr><td>AssertionError: 没有找到 6.5 到 15 秒…的一段</td><td>原始录音里没有一段连着念对、时长 6.5–15 秒的。多录几遍、念慢点、句子之间别重来；或在参考清理里选更多录音。</td></tr>
+        <tr><td>没有找到 6.5 到 15 秒…的一段</td><td>原始录音里没有一段连着念对、时长 6.5–15 秒的。多录几遍、念慢点、句子之间别重来；或在参考清理里选更多录音。日志会列出每个候选的识别吻合度帮你定位。</td></tr>
+        <tr><td>质量门禁未通过：吻合度只有 0.0…</td><td>挑出的参考段识别对不上稿子（多半是语言选错或念错）。语言现在按稿子自动判定；若仍失败，检查稿子和录音内容是否一致、录音是否清楚。不会给你一个废参考。</td></tr>
         <tr><td>「多音字检查」路径不存在</td><td>expect 要填一个 JSON 文件路径，不是把句子粘进去；不填也能跑。</td></tr>
         <tr><td>对照稿读不懂 / 全是乱码</td><td>稿子必须是 UTF-8 的 .txt。整段文字请先点「稿子助手」拆句。</td></tr>
         <tr><td>模型找不到 / 想连网</td><td>兼容层默认离线。要联网在配置页「额外环境变量」加 <code>HF_HUB_OFFLINE=0</code>；或把模型下到本地并填绝对路径。</td></tr>

@@ -13,7 +13,7 @@
 5. 写出 OUT/ref.wav（48 kHz 24 bit，-23 LUFS）和 ref.txt，备选 ref_2、ref_3；
    OUT/like/：参考段以外的每一句（1.5 秒以上），给 voice.py --like 和 --voiceprint 用；OUT/report.md。
 """
-import argparse, difflib, json, math, re
+import argparse, difflib, json, math, re, sys
 from pathlib import Path
 import numpy as np, soundfile as sf, librosa, pyloudnorm as pyln
 from scipy.ndimage import uniform_filter
@@ -245,7 +245,29 @@ top = []
 for c in scored:
     if all(c["file"] != t["file"] or c["e"] <= t["s"] or c["s"] >= t["e"] for t in top): top.append(c)
     if len(top) == a.top: break
-assert top, "没有找到 6.5 到 15 秒、连着念对的一段：多录一点，或者念慢一点、句子之间别重来"
+if not top:
+    print("没有找到 6.5 到 15 秒、连着念对的一段：多录一点，或者念慢一点、句子之间别重来", file=sys.stderr)
+    if cands:
+        print("候选段预检（识别吻合度 asr 要 >= 0.95 才算念对）：", file=sys.stderr)
+        for c in cands[:16]:
+            print(f"  - {Path(files[c['file']]['path']).name} {c['s']:.1f}-{c['e']:.1f}s：asr={c.get('asr', '?')}，"
+                  f"rate={c['rate']}，dur={c['dur']}", file=sys.stderr)
+    bad_lang = EN and a.script and sum('\u4e00' <= ch <= '\u9fff' for ch in Path(a.script).read_text('utf-8')) > 20
+    if bad_lang:
+        print("提醒：稿子看起来是中文，但 --lang en（英文识别）。请改用 --lang zh 重试。", file=sys.stderr)
+    sys.exit(2)
+
+# 质量门禁：吻合度低于 0.9 的"参考段"是废样本，绝不能拿去克隆（会克隆出错的字音）。
+# 单独失败，而不是混入 ref.wav —— 上一轮修了"整段稿不崩"却漏了"asr=0.0 也照样出 ref.wav"。
+best_asr = max((c["asr"] for c in top), default=0.0)
+if best_asr < 0.90:
+    print(f"质量门禁未通过：念得最像的候选段识别吻合度只有 {best_asr:.3f}（要求 >= 0.90）。", file=sys.stderr)
+    print("ref.wav 没有生成。多半是语言选错（中文稿要 --lang zh）或稿子和实际念的对不上。", file=sys.stderr)
+    for c in top:
+        print(f"  - {Path(files[c['file']]['path']).name} {c['s']:.1f}-{c['e']:.1f}s：asr={c['asr']}，"
+              f"稿子={c['text']}，听到={c['heard']}", file=sys.stderr)
+    sys.exit(3)
+
 for n, c in enumerate(top, 1):
     F = files[c["file"]]; name = "ref" if n == 1 else f"ref_{n}"
     sf.write(OUT/f"{name}.wav", level(fade(F["y"][int(c["s"]*F["sr"]):int(c["e"]*F["sr"])], F["sr"]), F["sr"]), F["sr"], subtype="PCM_24")

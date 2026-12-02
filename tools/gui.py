@@ -110,6 +110,29 @@ STEP_GUIDE = {
     "recorder": "点「打开工具页」，按清单逐条录。录完不用手动整理，下一步「参考清理」会自动发现 ref/raw。",
 }
 
+# 每一步背后的「为什么」——把原理讲给新手听，避免只会点按钮却不知道在干嘛。
+STEP_WHY = {
+    "doctor": "先把环境查清楚，免得跑到一半才缺包、缺模型。Windows 用的是 ComfyUI 那套 Python + 兼容层，不是原版 MLX。",
+    "recorder": "克隆声音本质是「拿一小段你的真声当模板」。这一段录得干净、自然，后面像不像全靠它。所以要录房间底噪、分场景多念几遍。",
+    "ref_prep": "原始录音不能直接当模板：有底噪、有停顿、有念错的句子。这一步用 Whisper 找出「连着念对、6.5–15 秒」的一段当参考 ref.wav（它的文字 ref.txt 必须一字不差，否则会克隆出错误的字音），其余句子切成 like/ 当「像不像你」的对照。语言按稿子自动判定，吻合度太低会直接失败，不会给你一个废参考。",
+    "voice": "逐句生成、每句多遍，是因为 TTS 每遍的读音和语气都不一样。挑句子时先挑「念对了」（没有错字、多音字），再挑「像你」（拿 like/ 比对声纹），最后挑「音高协调」。原版实测三个模型的声纹相似度都在 0.96–0.99，区分不出好坏，所以一定要用耳朵盲听，别只看数字。",
+    "audition": "盲听是为了不被「先看编号」带偏。把几遍打乱顺序只听声音，才是真正挑出最自然、最像你的那句。",
+    "lint": "AI 味不只在声音里，也在文字里。这一步按人话规矩查稿子（句长、成语、语气词、AI 腔），先让稿子像人话，再让声音像人。",
+    "timeline": "如果画面要用《卡字》做逐字同步，就要一个「每个字/词在几秒出现」的时间轴。用 ForcedAligner 把配音对齐到稿子，产出 timeline.json。",
+    "polyphone": "中文多音字（如「行」「重」）TTS 常念错。这一步用 Whisper 给几种读法打分，标出可疑处让你复核。注意 expect 是 JSON 文件路径，不是句子本身。",
+    "tempo": "语速差一点，用变速不变调微调（不改音高），比重新生成整段更省事。倍率 1.1 = 快 10%。",
+    "pace": "按 timeline.json 把停顿规整到合理长度，避免有的地方喘不过气、有的地方拖太长。",
+    "fx": "按需加一点环境音效（空谷回声 / 老录音机 / 水下），让旁白有场景感。可选，不是必须。",
+    "final": "把挑好的句子拼成一条完整旁白 vo/narration.wav，后面所有后期都基于它。",
+}
+
+# 本机 PyTorch 兼容层与原版实测的差距，如实告诉用户（原版是 Apple MLX 上的三模型对比）。
+STEP_FIDELITY = {
+    "voice": "本机保真度：主引擎 Qwen3-TTS-1.7B-Base 与原版同款、同本地权重，已验证可用；VoxCPM2、LongCat-3.5B 是兼容层适配的接口，版本与原版不同，未做保真对比，别指望和原版实测一模一样。",
+    "ref_prep": "本机 Whisper 用的是 large-v3（非原版 turbo），识别吻合度判定更保守；语言现在按稿子自动判定，不会再出现中文稿配 en 识别的假成功。",
+    "timeline": "本机用 Qwen3-ForcedAligner-0.6B 官方 PyTorch 版对齐，与原版 MLX 版是同一模型，结果应一致。",
+}
+
 
 STEPS = [
     {"id": "doctor", "name": "0 · 环境检查", "script": "doctor.py", "via_win": False,
@@ -339,6 +362,30 @@ def discover(cfg):
     return d
 
 
+def detect_lang(text):
+    """按稿子里汉字数量判断语言：明显是中文就返回 zh，否则 en。
+    目的：全局 lang 与每一步的 lang 是两套值，前端缓存旧值容易错配（中文稿配 en 识别，
+    吻合度全 0、找不到参考段）。运行前强制按稿子内容覆盖，avoid silent failure。"""
+    zh = len(re.findall(r"[\u4e00-\u9fff]", text or ""))
+    return "zh" if zh > 20 else "en"
+
+
+def effective_lang(step, params, cfg):
+    """对带「稿子 + 语言」的步骤，按稿子内容给出应该用的语言；没有稿子则用配置里的默认。"""
+    if not any(p["key"] == "lang" for p in step["params"]):
+        return None
+    sc = params.get("script") or params.get("scr_source") or ""
+    if not sc:
+        return params.get("lang") or cfg.get("lang", "zh")
+    try:
+        p = Path(resolve_input(sc, cfg))
+        if p.is_file() and p.suffix.lower() in (".txt", ".md"):
+            return detect_lang(p.read_text("utf-8"))
+    except Exception:
+        pass
+    return params.get("lang") or cfg.get("lang", "zh")
+
+
 def autofill(step_id, cfg):
     """按步骤给出建议参数；只填探测到的，不覆盖用户已有输入由前端决定。"""
     d = discover(cfg)
@@ -353,9 +400,23 @@ def autofill(step_id, cfg):
             sc = d["raw_txts"][0]
         if sc:
             s["script"] = sc
+            # 语言按稿子内容自动判定，避免中文稿配 en 识别导致吻合度全 0
+            try:
+                p = Path(resolve_input(sc, cfg))
+                if p.is_file():
+                    s["lang"] = detect_lang(p.read_text("utf-8"))
+            except Exception:
+                pass
     elif step_id == "voice":
         if first("scripts"):
-            s["script"] = first("scripts")
+            sc = first("scripts")
+            s["script"] = sc
+            try:
+                p = Path(resolve_input(sc, cfg))
+                if p.is_file():
+                    s["lang"] = detect_lang(p.read_text("utf-8"))
+            except Exception:
+                pass
         s["out"] = "vo"
         names = [Path(x).name for x in d["ref_wavs"]]
         if "ref.wav" in names:
@@ -415,14 +476,9 @@ def validate_run(step, params, cfg):
                 errs.append("对照稿必须是 .txt 文本文件，不能是 wav 或文件夹。")
             else:
                 # 整段文字稿无需拦截：ref_prep.py 会自动按句末标点拆句。
+                # 语言错配由 /api/run 运行时按稿子内容强制纠正，这里不拦死。
                 try:
-                    txt = p.read_text("utf-8")
-                    lang = params.get("lang") or cfg.get("lang")
-                    if lang in ("{{lang}}", None, ""):
-                        lang = cfg.get("lang")
-                    zh = len(re.findall(r"[一-鿿]", txt))
-                    if lang == "en" and zh > 20:
-                        errs.append(f"稿子是中文（检测到 {zh} 个汉字），但「语言」选的是 en。请在下方参数里把语言改成 zh，否则识别吻合度全不达标、找不到参考段。")
+                    p.read_text("utf-8")
                 except Exception as e:
                     errs.append(f"对照稿读不了：{e}")
         reads = params.get("reads") or []
@@ -489,6 +545,11 @@ def start_job(cmd, cwd, env, label):
 PATHLIKE_KEYS = {"out", "voodir", "dst", "report", "save_voice", "round"}
 
 
+# 这些参数即使等于界面默认值也必须显式传给脚本：脚本自身的 argparse 默认值和界面默认值
+# 不一样（lang：界面 zh，ref_prep.py/voice.py 默认 en）。省略会悄悄用错语言，正是踩过的坑。
+ALWAYS_EMIT_KEYS = {"lang"}
+
+
 def build_args(step, params, cfg):
     args = []
     for spec in step["params"]:
@@ -503,7 +564,7 @@ def build_args(step, params, cfg):
         default = spec.get("default")
         if isinstance(default, str) and default.startswith("{{") and default.endswith("}}"):
             default = str(cfg.get(default[2:-2], ""))
-        if val == default and spec["flag"]:
+        if val == default and spec["flag"] and key not in ALWAYS_EMIT_KEYS:
             continue
         vals = val if isinstance(val, list) else [val]
         pathlike = spec["kind"] in ("file", "files_multi", "dir") or key in PATHLIKE_KEYS
@@ -576,6 +637,8 @@ class Handler(BaseHTTPRequestHandler):
                                     advanced=p["key"] in ADVANCED_KEYS)
                                for p in s["params"]]
                 x["guide"] = STEP_GUIDE.get(s["id"], "")
+                x["why"] = STEP_WHY.get(s["id"], "")
+                x["fidelity"] = STEP_FIDELITY.get(s["id"], "")
                 steps.append(x)
             return self._json({"config": cfg, "config_fields": CONFIG_FIELDS,
                                "steps": steps, "root": str(ROOT)})
@@ -702,6 +765,16 @@ class Handler(BaseHTTPRequestHandler):
             errs = validate_run(step, params, cfg)
             if errs:
                 return self._json({"error": "；".join(errs), "errors": errs}, 400)
+            # 语言自动判定：按稿子内容强制覆盖 lang，避免前端缓存的旧值/全局默认与稿子错配。
+            lang_note = ""
+            want = effective_lang(step, params, cfg)
+            if want and any(p["key"] == "lang" for p in step["params"]):
+                old = params.get("lang")
+                if old in ("{{lang}}", None, ""):
+                    old = cfg.get("lang")
+                if old != want:
+                    lang_note = f"语言已按稿子自动纠正为 {want}（原 {old}）。"
+                params["lang"] = want
             py = cfg.get("python") or sys.executable
             script = HERE / step["script"]
             cmd = [py]
@@ -710,7 +783,7 @@ class Handler(BaseHTTPRequestHandler):
             cmd.append(str(script))
             cmd += build_args(step, params, cfg)
             jid = start_job(cmd, project_root(cfg), run_env(cfg), step["name"])
-            return self._json({"job": jid, "cmd": cmd})
+            return self._json({"job": jid, "cmd": cmd, "lang_note": lang_note})
 
         if path == "/api/service":
             body = self._body()

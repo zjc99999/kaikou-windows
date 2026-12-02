@@ -125,6 +125,12 @@ function renderStep() {
   const guide = s.guide || '';
   $('#stepGuide').style.display = guide ? '' : 'none';
   $('#stepGuide').textContent = guide;
+  const why = s.why || '';
+  $('#stepWhy').style.display = why ? '' : 'none';
+  $('#stepWhyText').textContent = why;
+  const fid = s.fidelity || '';
+  $('#stepFidelity').style.display = fid ? '' : 'none';
+  $('#stepFidelityText').textContent = fid;
 
   const basic = s.params.filter(p => !p.advanced);
   const advanced = s.params.filter(p => p.advanced);
@@ -222,7 +228,7 @@ async function runStep() {
   try {
     const r = await post('/api/run', { step: currentStep.id, params: collectParams() });
     watchJob(r.job);
-    setNote('已提交，任务号 ' + r.job);
+    setNote('已提交，任务号 ' + r.job + (r.lang_note ? ' · ' + r.lang_note : ''));
     $('#runErr').style.display = 'none';
   } catch (e) {
     let msg = e.message;
