@@ -145,13 +145,21 @@ def asr(p):
 
 
 def trim(y, sr):
-    hop = int(.01*sr)
-    db = 20*np.log10(np.array([np.sqrt(np.mean(y[i:i+hop]**2)) for i in range(0, len(y)-hop, hop)])+1e-6)
-    idx = np.where(db > max(db.max()-45, -55))[0]
-    # 开头只留 8ms 余量：原来留 40ms，加上 Qwen 第一个字本身的弱起音，
-    # 听感就是"每句第一个字几乎听不到"。idx[0] 那一帧已经越过 -45dB，
-    # 前面那帧还是静音，所以 8ms 不会切进字、也不会有爆音。
-    return y[max(0, idx[0]*hop-int(.008*sr)):min(len(y), (idx[-1]+1)*hop+int(.08*sr))]
+    hop = max(1, int(.01*sr))
+    if len(y) < hop*3:            # 太短，没法可靠判断起音
+        return y
+    db = 20*np.log10(np.array([np.sqrt(np.mean(y[i:i+hop]**2)) for i in range(0, len(y)-hop+1, hop)])+1e-6)
+    # 起音阈值放宽到 peak-52（原来 peak-45）：Qwen 第一个字常是弱起音，
+    # 前几帧只有 -45dB 左右，原来的 -40dB 阈值把它当静音切掉，听感就是"首字被吃"。
+    thr = max(db.max()-52, -58)
+    idx = np.where(db > thr)[0]
+    if not len(idx):              # 整段近似静音（Qwen 偶发 badcase）：给一小段，
+        return y[:min(len(y), int(.05*sr))]   # 让后面的 ASR 吻合度判它不合格、在 takes 里被淘汰，而不是崩在这里
+    off = np.where(db > thr)[0][-1]
+    # 开头留 25ms 余量护住弱起音（8ms 不够），结尾留 80ms
+    s = max(0, int(idx[0]*hop) - int(.025*sr))
+    e = min(len(y), int((off+1)*hop) + int(.08*sr))
+    return y[s:e]
 
 
 def ending(y, sr):
