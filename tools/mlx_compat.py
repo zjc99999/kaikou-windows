@@ -4,13 +4,21 @@
 本模块模拟它们依赖的 MLX 接口，让业务代码一行不改就能在 Windows + CUDA 上跑：
 
   - mlx.core.array / zeros  → 轻量包装，内部就是 numpy 数组（TTS/Whisper 入口接受 numpy）
-  - mlx_audio.tts.utils.load_model → qwen_tts.Qwen3TTSModel（本地模型）
-  - mlx_audio.tts.generate.generate_audio → model.generate_voice_clone（本地 24kHz）
+  - mlx_audio.tts.utils.load_model → 三个本地引擎之一（见下）
+  - mlx_audio.tts.generate.generate_audio → 分发到所选引擎，统一写 <file_prefix>.wav
   - mlx_audio.stt.load → qwen_asr.Qwen3ForcedAligner（本地模型）
-  - mlx_whisper.transcribe → openai-whisper / faster-whisper（本地 large-v3）
+  - mlx_whisper.transcribe → openai-whisper（本地 large-v3）
+
+声音引擎由环境变量 KAIKOU_TTS_ENGINE 选择（GUI 配置页「声音引擎」自动注入）：
+  qwen    (默认) Qwen3-TTS-1.7B-Base，24kHz，有原生声纹编码，已充分验证；
+  voxcpm  VoxCPM2，48kHz，无原生声纹 → 用 24k MFCC 近似「像不像」；
+  longcat LongCat-AudioDiT-3.5B-bf16，24kHz，无原生声纹 → 同样 MFCC 近似。
+三个引擎互斥加载（12G 显存放不下两个），切引擎自动 offload 上一个。
 
 所有模型路径默认指向 D:\\Ai\\ComfyUI_windows_portable\\ComfyUI\\models，离线运行。
-可通过环境变量覆盖：KAIKOU_COMFY_ROOT / KAIKOU_TTS_MODEL / KAIKOU_ASR_MODEL / KAIKOU_ALIGNER / KAIKOU_WHISPER。
+可用环境变量覆盖：KAIKOU_COMFY_ROOT / KAIKOU_TTS_ENGINE / KAIKOU_TTS_MODEL /
+KAIKOU_VOXCPM_MODEL / KAIKOU_LONGCAT_MODEL / KAIKOU_LONGCAT_TOKENIZER /
+KAIKOU_ALIGNER / KAIKOU_WHISPER。
 """
 import os
 import sys
@@ -36,15 +44,32 @@ TTS_MODEL = os.environ.get("KAIKOU_TTS_MODEL", str(MODELS / "Qwen3-TTS" / "Qwen3
 ALIGNER = os.environ.get("KAIKOU_ALIGNER", str(MODELS / "Qwen3-ASR" / "Qwen3-ForcedAligner-0.6B"))
 WHISPER = os.environ.get("KAIKOU_WHISPER", str(MODELS / "stt" / "whisper" / "large-v3.pt"))
 
+# 声音引擎（GUI 配置页「声音引擎」→ 环境变量 KAIKOU_TTS_ENGINE）
+ENGINE = os.environ.get("KAIKOU_TTS_ENGINE", "qwen").strip().lower()
+VOX_MODEL = os.environ.get("KAIKOU_VOXCPM_MODEL", str(MODELS / "tts" / "VoxCPM" / "VoxCPM2"))
+LONGCAT_MODEL = os.environ.get("KAIKOU_LONGCAT_MODEL", str(MODELS / "audiodit" / "LongCat-AudioDiT-3.5B-bf16"))
+LONGCAT_TOK = os.environ.get("KAIKOU_LONGCAT_TOKENIZER", str(MODELS / "audiodit" / "umt5-base-tokenizer"))
+# 两个引擎的 Python 包只在 ComfyUI 自定义节点目录里，不在 site-packages。
+VOX_SRC = str(COMFY / "custom_nodes" / "ComfyUI-VoxCPM" / "src")
+LONGCAT_SRC = str(COMFY / "custom_nodes" / "ComfyUI-LongCat-AudioDIT-TTS")
+for _p in (VOX_SRC, LONGCAT_SRC):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
+
 # ---------------------------------------------------------------------------
 # 1) mlx.core 的最小模拟：数组包装器（内部 numpy，torch 入口接受 numpy/str）
 # ---------------------------------------------------------------------------
 class MxArray:
-    """模拟 mlx.core.array：业务代码只做 np.array(x) 与 mx.array(x) 两种转换。"""
+    """模拟 mlx.core.array：业务代码只做 np.array(x) 与 mx.array(x) 两种转换。
+
+    必须是「类型」而不是函数：einops 检测到 mlx 可 import 后会注册 MLX backend，
+    生成时调 isinstance(tensor, mx.array) 判断是不是 MLX 张量；若 mx.array 是函数会抛
+    TypeError，是类型则对 torch 张量返回 False，einops 正常回落到 torch backend。
+    """
     __slots__ = ("_a",)
 
-    def __init__(self, a):
-        self._a = np.asarray(a)
+    def __init__(self, a, dtype=None):
+        self._a = np.asarray(a, dtype=dtype) if dtype is not None else np.asarray(a)
 
     def __array__(self, dtype=None):
         return self._a if dtype is None else self._a.astype(dtype)
@@ -67,10 +92,6 @@ class MxArray:
         return f"MxArray({self._a!r})"
 
 
-def _mx_array(a, dtype=None):
-    return MxArray(np.asarray(a, dtype=dtype) if dtype else a)
-
-
 def _mx_zeros(*shape, dtype=np.float32):
     return MxArray(np.zeros(shape, dtype=dtype))
 
@@ -86,7 +107,7 @@ def _mx_logsumexp(a, axis=None, keepdims=False):
 
 
 mx = _fake_module("mlx.core")
-mx.array = _mx_array
+mx.array = MxArray  # 类型而非函数：einops 的 isinstance(tensor, mx.array) 需要
 mx.zeros = _mx_zeros
 mx.logsumexp = _mx_logsumexp
 mx.float32 = np.float32
@@ -100,32 +121,68 @@ sys.modules.setdefault("mlx", mlx_pkg)
 sys.modules.setdefault("mlx.core", mx)
 
 # ---------------------------------------------------------------------------
-# 2) mlx_audio.tts：Qwen3-TTS PyTorch 版
+# 2) mlx_audio.tts：三个本地引擎分发（qwen / voxcpm / longcat）
 # ---------------------------------------------------------------------------
-_TTS_CACHE = {}
+_LOADED = {"engine": None, "model": None}   # 单引擎互斥：12G 显存放不下两个
 
 
-def _load_tts(model_id=None, device=None, dtype=None):
-    """加载 Qwen3-TTS。
+def _offload_current():
+    """切引擎时把上一个模型挪回 CPU 并清显存，避免双模型 OOM。"""
+    prev = _LOADED.get("model")
+    if prev is not None:
+        try:
+            import torch
+            for obj in (prev, getattr(prev, "model", None), getattr(prev, "_m", None)):
+                if hasattr(obj, "to"):
+                    try:
+                        obj.to("cpu")
+                    except Exception:
+                        pass
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+    _LOADED["engine"] = None
+    _LOADED["model"] = None
 
-    业务脚本传的是原项目的 HF repo id（mlx-community/...），本机没有缓存且离线，
-    所以这里一律映射到本地模型目录（可用 KAIKOU_TTS_MODEL 覆盖）。
+
+def _mfcc_embedding(audio, sr=24000):
+    """VoxCPM / LongCat 没有原生声纹编码器：用 24k MFCC 均值做「像不像」的近似排序。
+
+    仅供 voice.py 在多遍里挑最像的那遍（相对比较），不是跨引擎可比的声纹向量。
     """
+    import librosa
+    y = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if len(y) < 512:
+        y = np.pad(y, (0, 512 - len(y)))
+    try:
+        mfcc = librosa.feature.mfcc(y=y, sr=sr, n_mfcc=40)
+        emb = mfcc.mean(axis=1)
+    except Exception:
+        emb = np.zeros(40, dtype=np.float32)
+    emb = np.asarray(emb, dtype=np.float32)
+    return emb / (np.linalg.norm(emb) + 1e-9)
+
+
+class _LongCatWrap:
+    """LongCat 需同时持有 model 与 tokenizer；voice.py 只用 .extract_speaker_embedding。"""
+    def __init__(self, model, tok):
+        self.model = model
+        self.tok = tok
+        self.extract_speaker_embedding = lambda audio, sr=24000: _mfcc_embedding(audio, sr)
+
+
+def _load_qwen(device=None, dtype=None):
     import torch
     from qwen_tts import Qwen3TTSModel
 
     mid = TTS_MODEL  # 忽略传入的 repo id，始终用本地模型
-    key = (str(mid), str(device or "cuda:0"), str(dtype or "bfloat16"))
-    if key in _TTS_CACHE:
-        return _TTS_CACHE[key]
     dev = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
     dt = dtype or (torch.bfloat16 if dev.startswith("cuda") else torch.float32)
     model = Qwen3TTSModel.from_pretrained(mid, device_map=dev, dtype=dt)
-    # voice.py 用 model.extract_speaker_embedding（wrapper 上的属性）取声纹，传 1 维 numpy、
+    # voice.py 用 model.extract_speaker_embedding（wrapper 属性）取声纹，传 1 维 numpy、
     # 不传 sr，且随后用 np.array(..., dtype=np.float32) 直转；CUDA 张量 / bfloat16 都转不了。
-    # 注意：Qwen3-TTS 内部 create_voice_clone_prompt 调的是 core.extract_speaker_embedding
+    # Qwen3-TTS 内部 create_voice_clone_prompt 调的是 core.extract_speaker_embedding
     # （core = model.model），它需要 torch 张量并能 .to()，所以绝不能动 core 上的方法。
-    # 只给 wrapper 挂一个返回 float32 numpy 的 shim。
     core = model.model
     orig_extract = core.extract_speaker_embedding
 
@@ -133,29 +190,171 @@ def _load_tts(model_id=None, device=None, dtype=None):
         with torch.no_grad():
             emb = orig_extract(np.asarray(audio).reshape(-1), sr)
         if hasattr(emb, "detach"):
-            # numpy 不支持 bfloat16，必须先 .float() 再 .numpy()
-            return emb.detach().cpu().float().numpy()
+            return emb.detach().cpu().float().numpy()  # numpy 不支持 bf16，先 .float()
         return np.asarray(emb)
 
     model.extract_speaker_embedding = _extract
-    _TTS_CACHE[key] = model
     return model
+
+
+def _load_voxcpm():
+    from voxcpm import VoxCPM
+    model = VoxCPM.from_pretrained(VOX_MODEL, load_denoiser=False, optimize=False)
+    # VoxCPM 无原生声纹编码器 → MFCC 近似
+    model.extract_speaker_embedding = lambda audio, sr=24000: _mfcc_embedding(audio, sr)
+    return model
+
+
+def _load_longcat():
+    import torch
+    from safetensors.torch import load_file
+    from transformers import AutoTokenizer
+    must_reload = not (_LOADED.get("engine") == "longcat" and _LOADED.get("model") is not None)
+    from audiodit import AudioDiTModel
+    p = Path(LONGCAT_MODEL)
+    config = AudioDiTModel.config_class.from_pretrained(str(p))
+    model = AudioDiTModel(config)
+    sd = load_file(str(p / "model.safetensors"))
+    model.load_state_dict(sd, strict=False)
+    # weight_norm 的 weight_g/weight_v 在 strict=False 下可能没进模型，补一次
+    wn = {k: v for k, v in sd.items() if "weight_g" in k or "weight_v" in k}
+    if wn:
+        model.load_state_dict(wn, strict=False)
+    dev = "cuda:0" if torch.cuda.is_available() else "cpu"
+    model = model.to(dev).eval()
+    tok = AutoTokenizer.from_pretrained(LONGCAT_TOK, local_files_only=True)
+    return _LongCatWrap(model, tok)
+
+
+def _load_tts(model_id=None, device=None, dtype=None):
+    """按 KAIKOU_TTS_ENGINE 分发；业务脚本传的 HF repo id 一律忽略，用本地模型。"""
+    if ENGINE not in ("qwen", "voxcpm", "longcat"):
+        raise ValueError(f"未知声音引擎 KAIKOU_TTS_ENGINE={ENGINE!r}（可选 qwen/voxcpm/longcat）")
+    # 互斥：切引擎先卸载上一个
+    if _LOADED["engine"] not in (None, ENGINE):
+        _offload_current()
+    if _LOADED["engine"] == ENGINE and _LOADED["model"] is not None:
+        return _LOADED["model"]
+    if ENGINE == "qwen":
+        model = _load_qwen(device, dtype)
+    elif ENGINE == "voxcpm":
+        model = _load_voxcpm()
+    else:
+        model = _load_longcat()
+    _LOADED["engine"] = ENGINE
+    _LOADED["model"] = model
+    print(f"[mlx_compat] 声音引擎={ENGINE} 已加载")
+    return model
+
+
+def _approx_duration(text, max_duration=30.0):
+    """LongCat 估时长：中文 0.21s/字，英文 0.082s/字符（与节点一致）。"""
+    import re
+    text = re.sub(r"\s+", "", text)
+    zh = sum(1 for c in text if "\u4e00" <= c <= "\u9fff")
+    en = sum(1 for c in text if c.isalpha())
+    other = len(text) - zh - en
+    if zh > en:
+        zh += other
+    else:
+        en += other
+    return min(max_duration, zh * 0.21 + en * 0.082)
+
+
+def _longcat_text(t):
+    import re
+    t = re.sub(r"[\u0022\u201c\u201d\u2018\u2019]", " ", str(t).lower())
+    return re.sub(r"\s+", " ", t)
 
 
 def _generate_audio(text, model, ref_audio, ref_text, lang_code, file_prefix, verbose=False,
                     max_tokens=2048, **samp):
-    """对应 mlx_audio.tts.generate.generate_audio：生成一段音频并写到 file_prefix.wav。"""
+    """对应 generate_audio：生成一段并写到 file_prefix.wav，按引擎分发。"""
     import soundfile as sf
 
-    # lang_code: "chinese"/"english" → Qwen3-TTS 接受 "Chinese"/"English"
-    language = (lang_code or "Chinese").capitalize()
-    kwargs = dict(max_new_tokens=max_tokens)
-    kwargs.update(samp)
-    wavs, sr = model.generate_voice_clone(
-        text=text, language=language, ref_audio=str(ref_audio), ref_text=ref_text, **kwargs
-    )
     p = Path(str(file_prefix) + ".wav")
-    sf.write(p, np.asarray(wavs[0], dtype=np.float32), sr, subtype="PCM_16")
+
+    if ENGINE == "qwen":
+        language = (lang_code or "Chinese").capitalize()
+        kwargs = dict(max_new_tokens=max_tokens)
+        kwargs.update(samp)
+        wavs, sr = model.generate_voice_clone(
+            text=text, language=language, ref_audio=str(ref_audio), ref_text=ref_text, **kwargs
+        )
+        sf.write(p, np.asarray(wavs[0], dtype=np.float32), sr, subtype="PCM_16")
+        return [p]
+
+    if ENGINE == "voxcpm":
+        # VoxCPM2 无需 language tag；max_tokens → max_len。参考段既做 reference，
+        # 有逐字稿时再叠加 prompt（终极克隆）。
+        kwargs = dict(cfg_value=2.0, inference_timesteps=10, retry_badcase=True, normalize=True)
+        if max_tokens:
+            kwargs["max_len"] = max_tokens
+        if ref_audio:
+            kwargs["reference_wav_path"] = str(ref_audio)
+            if ref_text:
+                kwargs.update(prompt_wav_path=str(ref_audio), prompt_text=ref_text)
+        wav = model.generate(text=text, **kwargs)
+        sr = model.tts_model.sample_rate  # VoxCPM2 原生 48000
+        # 整条下游链（timeline.py SR=24000 + ForcedAligner + polyphone）都按 24k 设计，
+        # timeline.py:197 更是 assert sr == 24000。这里统一降到 24k 再写盘。
+        import librosa
+        wav = np.asarray(wav, dtype=np.float32).reshape(-1)
+        if sr != 24000:
+            wav = librosa.resample(wav, orig_sr=sr, target_sr=24000)
+        sf.write(p, wav, 24000, subtype="PCM_16")
+        return [p]
+
+    # LongCat：走 forward，duration 是 latent 帧数（含 prompt）。
+    import torch
+    import torch.nn.functional as F
+    import librosa
+    import random
+    m, tok = model.model, model.tok
+    sr = m.config.sampling_rate
+    hop = m.config.latent_hop
+    maxd = m.config.max_wav_duration
+    ref, _ = librosa.load(str(ref_audio), sr=sr, mono=True)
+    # 节点 comfy_audio_to_tensor 返回 (1, N)，模型 prompt_audio 要 (1, 1, N)。
+    # 这里 pw 保持与节点一致的 (1, N)，喂模型/vae 时再 unsqueeze(0)。
+    pw = torch.as_tensor(ref, dtype=torch.float32, device=m.device).unsqueeze(0)
+    tn, ptn = _longcat_text(text), _longcat_text(ref_text or "")
+    full = f"{ptn} {tn}" if ptn else tn
+    inputs = tok([full], padding="longest", return_tensors="pt")
+    iid = inputs.input_ids.to(m.device)
+    am = inputs.attention_mask.to(m.device)
+    off = 3
+    q = pw.clone()
+    if q.shape[-1] % hop:
+        q = F.pad(q, (0, hop - q.shape[-1] % hop))
+    q = F.pad(q, (0, hop * off))
+    with torch.no_grad():
+        plt = m.vae.encode(q.unsqueeze(0) if q.ndim == 2 else q)
+    if off:
+        plt = plt[..., :-off]
+    prompt_dur = plt.shape[-1]
+    prompt_time = prompt_dur * hop / sr
+    dur_sec = _approx_duration(tn, max_duration=max(maxd - prompt_time, 1.0))
+    if ptn:
+        approx_pd = _approx_duration(ptn, max_duration=maxd)
+        ratio = float(np.clip(prompt_time / max(approx_pd, 0.1), 1.0, 1.5))
+        dur_sec *= ratio
+    duration = int(dur_sec * sr // hop)
+    duration = min(duration + prompt_dur, int(maxd * sr // hop))
+    seed = samp.get("seed") or random.randint(1, 2**31 - 1)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    with torch.no_grad():
+        out = m(input_ids=iid, attention_mask=am,
+                prompt_audio=pw.unsqueeze(0) if pw.ndim == 2 else pw,
+                duration=duration, steps=16, cfg_strength=4.0,
+                guidance_method="apg", seed=seed)
+    wav = out.waveform.squeeze().detach().cpu().numpy()
+    sf.write(p, np.asarray(wav, dtype=np.float32), sr, subtype="PCM_16")
+    # 生成后卸载回 CPU，腾显存给下一句/下一个引擎
+    m.to("cpu")
+    torch.cuda.empty_cache()
     return [p]
 
 

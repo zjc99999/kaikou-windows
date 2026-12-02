@@ -30,7 +30,11 @@ CONFIG_PATH = HERE / "gui_config.json"
 DEFAULT_CONFIG = {
     "python": r"D:\Ai\ComfyUI_windows_portable\python_embeded\python.exe",
     "comfy_root": r"D:\Ai\ComfyUI_windows_portable\ComfyUI",
+    "tts_engine": "qwen",
     "tts_model": "",
+    "voxcpm_model": "",
+    "longcat_model": "",
+    "longcat_tokenizer": "",
     "aligner": "",
     "whisper": "",
     "lang": "zh",
@@ -46,8 +50,17 @@ CONFIG_FIELDS = [
      "help": "用来跑 tools 脚本的 Python。Windows 建议填 ComfyUI 内嵌的 python.exe。"},
     {"key": "comfy_root", "label": "ComfyUI 根目录", "type": "text", "pathkind": "dir",
      "help": "模型默认从 <此目录>/models 读取；兼容层用它做 KAIKOU_COMFY_ROOT。"},
+    {"key": "tts_engine", "label": "声音引擎", "type": "select",
+     "options": ["qwen", "voxcpm", "longcat"],
+     "help": "qwen=Qwen3-TTS（已充分验证，推荐）；voxcpm=VoxCPM2、longcat=LongCat-AudioDiT 3.5B（已接接口，保真度未与原版逐一比对）。切换引擎后建议删掉 vo/cache/ 再跑，避免复用旧声音。"},
     {"key": "tts_model", "label": "Qwen3-TTS 模型路径", "type": "text", "pathkind": "dir",
-     "help": "留空则用 models/Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-Base。"},
+     "help": "tts_engine=qwen 时用。留空则 models/Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-Base。"},
+    {"key": "voxcpm_model", "label": "VoxCPM 模型路径", "type": "text", "pathkind": "dir",
+     "help": "tts_engine=voxcpm 时用。留空则 models/tts/VoxCPM/VoxCPM2。"},
+    {"key": "longcat_model", "label": "LongCat 模型路径", "type": "text", "pathkind": "dir",
+     "help": "tts_engine=longcat 时用。留空则 models/audiodit/LongCat-AudioDiT-3.5B-bf16。"},
+    {"key": "longcat_tokenizer", "label": "LongCat 文本编码器路径", "type": "text", "pathkind": "dir",
+     "help": "tts_engine=longcat 时用。留空则 models/audiodit/umt5-base-tokenizer。"},
     {"key": "aligner", "label": "ForcedAligner 模型路径", "type": "text", "pathkind": "dir",
      "help": "留空则用 models/Qwen3-ASR/Qwen3-ForcedAligner-0.6B。"},
     {"key": "whisper", "label": "Whisper 模型路径 (.pt)", "type": "text", "pathkind": "file",
@@ -97,7 +110,11 @@ FIELD_HINTS = {
     # 配置
     "python": ("file", r"D:\Ai\ComfyUI_windows_portable\python_embeded\python.exe"),
     "comfy_root": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI"),
+    "tts_engine": (None, "qwen（推荐）/ voxcpm / longcat"),
     "tts_model": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\Qwen3-TTS\Qwen3-TTS-12Hz-1.7B-Base"),
+    "voxcpm_model": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\tts\VoxCPM\VoxCPM2"),
+    "longcat_model": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\audiodit\LongCat-AudioDiT-3.5B-bf16"),
+    "longcat_tokenizer": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\audiodit\umt5-base-tokenizer"),
     "aligner": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\Qwen3-ASR\Qwen3-ForcedAligner-0.6B"),
     "whisper": ("file", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\stt\whisper\large-v3.pt"),
     "project_dir": ("dir", r"D:\Projects\dsh\kaikou"),
@@ -219,7 +236,7 @@ STEP_WHY = {
 
 # 本机 PyTorch 兼容层与原版实测的差距，如实告诉用户（原版是 Apple MLX 上的三模型对比）。
 STEP_FIDELITY = {
-    "voice": "本机保真度：主引擎 Qwen3-TTS-1.7B-Base 与原版同款、同本地权重，已验证可用；VoxCPM2、LongCat-3.5B 是兼容层适配的接口，版本与原版不同，未做保真对比，别指望和原版实测一模一样。",
+    "voice": "三引擎都已接好接口、能在本机生成音频。①qwen：Qwen3-TTS-1.7B-Base，与原版同款同权重、充分验证，推荐；②voxcpm：本机是 VoxCPM2（原版是 1.5），原生 48k 已自动降到 24k 接入全链路，声纹对照用 MFCC 近似，未做保真对比；③longcat：本机是 3.5B（原版 1B），生成很慢（约 1 分钟/句），声纹用 MFCC 近似、未做保真对比。切换引擎后请删掉 vo/cache/ 让旧缓存失效，三个引擎不要同时期望常驻显存（会互斥卸载）。",
     "ref_prep": "本机 Whisper 用的是 large-v3（非原版 turbo），识别吻合度判定更保守；语言现在按稿子自动判定，不会再出现中文稿配 en 识别的假成功。",
     "timeline": "本机用 Qwen3-ForcedAligner-0.6B 官方 PyTorch 版对齐，与原版 MLX 版是同一模型，结果应一致。",
 }
@@ -351,7 +368,11 @@ def save_config(cfg):
 def run_env(cfg):
     env = os.environ.copy()
     for key, val in [("KAIKOU_COMFY_ROOT", cfg.get("comfy_root")),
+                     ("KAIKOU_TTS_ENGINE", cfg.get("tts_engine") or "qwen"),
                      ("KAIKOU_TTS_MODEL", cfg.get("tts_model")),
+                     ("KAIKOU_VOXCPM_MODEL", cfg.get("voxcpm_model")),
+                     ("KAIKOU_LONGCAT_MODEL", cfg.get("longcat_model")),
+                     ("KAIKOU_LONGCAT_TOKENIZER", cfg.get("longcat_tokenizer")),
                      ("KAIKOU_ALIGNER", cfg.get("aligner")),
                      ("KAIKOU_WHISPER", cfg.get("whisper"))]:
         if val:

@@ -45,7 +45,10 @@ description: 开口：用开源模型克隆自己的声音，配出听不出 AI 
   - 所有 `tools/*.py` 都通过启动器跑：`python tools/win.py <脚本.py> <原参数...>`，例如 `python tools/win.py voice.py script.txt vo --ref ref.wav --lang zh`。
   - 引擎：Qwen3-TTS（PyTorch 版）、Qwen3-ForcedAligner、openai-whisper；模型默认从 `D:\Ai\ComfyUI_windows_portable\ComfyUI\models` 读取，离线可用。
   - 模型路径可用环境变量覆盖：`KAIKOU_COMFY_ROOT` / `KAIKOU_TTS_MODEL` / `KAIKOU_ALIGNER` / `KAIKOU_WHISPER`。
-  - 三个克隆引擎里，本机保真可用的是 **Qwen3-TTS-12Hz-1.7B-Base**（与原项目完全一致）；VoxCPM 本机是 VoxCPM2、LongCat 本机是 3.5B，与原项目的 1.5 / 1B 版本不同，只接了接口、不承诺复刻原来的实测效果。
+  - **三个声音引擎都已接好接口、都能生成音频**：环境变量 `KAIKOU_TTS_ENGINE=qwen|voxcpm|longcat` 切换（GUI 在「配置 → 声音引擎」里选）；另有 `KAIKOU_VOXCPM_MODEL` / `KAIKOU_LONGCAT_MODEL` / `KAIKOU_LONGCAT_TOKENIZER` 覆盖各自模型路径。三个引擎互斥加载，切引擎会 offload 上一个腾显存；切换后删 `vo/cache/` 再跑，避免复用旧声音。
+    - `qwen`（默认、推荐）：Qwen3-TTS-12Hz-1.7B-Base，与原项目完全一致、充分验证；24k 输出，原生声纹。
+    - `voxcpm`：本机 VoxCPM2（原项目 1.5），原生 48k 已自动降到 24k 接入全链路；无原生声纹，`--like` 对照用 MFCC 近似；保真未与原版比对。
+    - `longcat`：本机 3.5B（原项目 1B），生成很慢（约 1 分钟/句）；无原生声纹用 MFCC 近似；保真未与原版比对。
    - 不想用命令行时，可以开浏览器控制台：`python tools/gui.py`，然后打开 `http://127.0.0.1:8787`。配置页填解释器/模型路径/工作目录，工作台选步骤、运行并看实时日志；录音页、盲听页也能从界面打开。配置存 `tools/gui_config.json`，只监听 127.0.0.1，适合本地反复测试。
    - 控制台的易用性设计（2026-12 改造）：每步有「💡 这一步到底在干嘛」的原理说明和「本机保真度说明」；「✨ 一键填充」自动发现 `ref/raw/` 录音、稿子和 `ref.wav`；整段文字稿会自动拆句；录音文件可多选/全选；**语言按稿子内容自动判定**（中文稿配 en 识别的假成功已被杜绝）；参考段识别吻合度 < 0.90 会直接失败并给诊断，不再产出废参考。`ref/out/` 下曾有的 asr=0.0 废产物已归档为 `ref/out_废弃_asr0_20261202/`。
 
