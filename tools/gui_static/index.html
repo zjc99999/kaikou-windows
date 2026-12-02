@@ -57,6 +57,8 @@
   table.files td,table.files th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
   table.files tr{cursor:pointer}
   table.files tr:hover{background:#f3f4f6}
+  table.files tr.sel{background:#dbeafe;outline:1px solid var(--accent)}
+  .modal .pickmsg{padding:0 16px 8px;color:var(--accent);font-size:12px;min-height:18px;text-align:right}
   .badge{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:10px;padding:1px 7px}
   .modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:50}
   .modal.on{display:flex}
@@ -207,15 +209,16 @@
       <button class="btn" id="pickUp">↑ 上级</button>
       <button class="btn" id="pickClose">关闭</button>
     </div>
-    <div class="list" id="pickList"></div>
+    <table class="files list" id="pickList"><tbody></tbody></table>
     <div class="foot">
       <span id="pickHere"></span>
       <span>
         <button class="btn" id="pickClear">清空</button>
         <button class="btn" id="pickSelectAll" style="display:none">全选本目录文件</button>
-        <button class="btn primary" id="pickChoose">选择当前目录</button>
+        <button class="btn primary" id="pickChoose">确定</button>
       </span>
     </div>
+    <div class="pickmsg" id="pickMsg"></div>
   </div>
 </div>
 

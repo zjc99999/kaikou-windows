@@ -296,13 +296,19 @@ function paramLabel(key) {
 function openPicker(key, kind, multi) {
   picker = { target: key, kind, multi, selected: [] };
   $('#pickTitle').textContent = (kind === 'dir' ? '选择目录' : '选择文件') + ' · ' + paramLabel(key);
-  const chooseBtn = $('#pickChoose');
-  chooseBtn.style.display = kind === 'dir' ? '' : 'none';
+  $('#pickChoose').textContent = kind === 'dir' ? '选择当前目录' : '确定（用选中的文件）';
+  $('#pickChoose').style.display = '';
   $('#pickSelectAll').style.display = multi ? '' : 'none';
+  $('#pickMsg').textContent = kind === 'dir'
+    ? '双击进入目录，点「选择当前目录」确认。'
+    : (multi ? '单击文件可多选，或点「全选本目录文件」；选完点「确定」。' : '单击文件即选中，再点「确定」；双击也可直接选中。');
   $('#picker').classList.add('on');
   browse('');
 }
 async function browse(path) {
+  // pickList 必须是 table/tbody，否则浏览器会剥离 tr/td，导致无法选中文件
+  const listEl = $('#pickList');
+  if (listEl.tagName !== 'TABLE') throw new Error('文件列表容器异常，请刷新页面');
   try {
     const r = await api('/api/browse?path=' + encodeURIComponent(path));
     picker.dir = r.path;
@@ -312,32 +318,59 @@ async function browse(path) {
       `<tr data-path="${esc(it.path)}" data-dir="${it.dir}" data-name="${esc(it.name)}">
         <td>${it.dir ? '📁' : (/\.(wav|mp3|m4a|flac)$/i.test(it.name) ? '🎵' : '📄')} ${esc(it.name)}</td>
         <td>${it.dir ? '目录' : (it.size / 1024).toFixed(1) + ' KB'}</td></tr>`).join('') || '<tr><td>（空目录）</td><td></td></tr>';
-    $('#pickList').querySelectorAll('tr[data-path]').forEach(tr =>
+    $('#pickList').querySelectorAll('tr[data-path]').forEach(tr => {
+      tr.addEventListener('click', () => {
+        if (tr.dataset.dir === 'true') return;          // 目录：单击只高亮，双击才进入
+        if (picker.kind === 'dir') return;
+        if (picker.multi) toggleSelect(tr);
+        else { picker.selected = [tr.dataset.path]; highlight(); $('#pickMsg').textContent = '已选：' + tr.dataset.name + '（点「确定」写入）'; }
+      });
       tr.addEventListener('dblclick', () => {
-        if (tr.dataset.dir === 'true') browse(tr.dataset.path);
-        else choose(tr.dataset.path);
-      }));
+        if (tr.dataset.dir === 'true') browse(tr.dataset.path);   // 目录双击进入
+        else if (picker.kind === 'file') {                        // 文件双击 = 选中并直接确定
+          if (picker.multi) toggleSelect(tr); else picker.selected = [tr.dataset.path];
+          if (scriptPickerMode) {
+            $('#scrSource').value = tr.dataset.path;
+            scriptPickerMode = false; closePicker(); openScriptTool();
+            return;
+          }
+          applySelection(); closePicker();
+        }
+      });
+    });
+    highlight();
   } catch (e) { $('#pickList').innerHTML = `<tr><td>${esc(e.message)}</td><td></td></tr>`; }
 }
-function choose(path) {
-  const input = $('#p_' + picker.target);
-  if (picker.multi) {
-    const val = input.value ? input.value.split(',').map(x => x.trim()).filter(Boolean) : [];
-    if (!val.includes(path)) val.push(path);
-    input.value = val.join(', ');
-  } else {
-    input.value = path;
-    closePicker();
-  }
+function highlight() {
+  $('#pickList').querySelectorAll('tr[data-path]').forEach(tr =>
+    tr.classList.toggle('sel', picker.selected.includes(tr.dataset.path)));
+}
+function fileRows() {
+  return Array.from($('#pickList').querySelectorAll('tr[data-path]'));
+}
+function toggleSelect(tr) {
+  const i = picker.selected.indexOf(tr.dataset.path);
+  if (i < 0) picker.selected.push(tr.dataset.path); else picker.selected.splice(i, 1);
+  highlight();
+  $('#pickMsg').textContent = picker.selected.length ? `已选 ${picker.selected.length} 个文件（点「确定」写入）` : '单击文件可多选，或点「全选本目录文件」';
 }
 function selectAllFiles() {
-  const input = $('#p_' + picker.target);
   const files = Array.from($('#pickList').querySelectorAll('tr[data-dir="false"]')).map(tr => tr.dataset.path);
   if (!files.length) { $('#pickMsg').textContent = '当前目录没有文件'; return; }
-  input.value = files.join(', ');
-  $('#pickMsg').textContent = `已选 ${files.length} 个文件`;
+  picker.selected = files.slice();
+  highlight();
+  $('#pickMsg').textContent = `已选 ${files.length} 个文件（点「确定」写入）`;
 }
-function closePicker() { $('#picker').classList.remove('on'); $('#pickChoose').style.display = ''; $('#pickSelectAll').style.display = 'none'; }
+function applySelection() {
+  const input = $('#p_' + picker.target);
+  if (!input || !picker.selected.length) return;
+  input.value = picker.selected.join(', ');
+}
+function closePicker() {
+  $('#picker').classList.remove('on');
+  $('#pickSelectAll').style.display = 'none';
+  $('#pickMsg').textContent = '';
+}
 
 /* ---------- 文档 ---------- */
 async function loadDoc() {
@@ -354,8 +387,10 @@ async function browseOutput() {
   $('#picker').classList.add('on');
   picker = { target: null, kind: 'dir', multi: false, selected: [] };
   $('#pickTitle').textContent = '输出目录（双击进入，点「选择当前目录」确认）';
+  $('#pickChoose').textContent = '选择当前目录';
   $('#pickChoose').style.display = '';
   $('#pickSelectAll').style.display = 'none';
+  $('#pickMsg').textContent = '';
   await browse(out || '');
 }
 
@@ -384,13 +419,15 @@ function bind() {
   $('#pickPath').addEventListener('keydown', e => { if (e.key === 'Enter') browse($('#pickPath').value); });
   $('#pickClear').addEventListener('click', () => {
     if (scriptPickerMode) { $('#scrSource').value = ''; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
+    picker.selected = []; highlight();
     if (picker.target) $('#p_' + picker.target).value = '';
-    closePicker();
+    $('#pickMsg').textContent = '已清空';
   });
+  // 确定按钮：文件模式用选中的文件；目录模式用当前目录；稿子助手用当前目录
   $('#pickChoose').addEventListener('click', () => {
-    const d = $('#pickHere').textContent;
-    if (scriptPickerMode) { $('#scrSource').value = d; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
-    if (picker.target) $('#p_' + picker.target).value = d;
+    if (scriptPickerMode) { $('#scrSource').value = $('#pickHere').textContent; scriptPickerMode = false; closePicker(); openScriptTool(); return; }
+    if (picker.kind === 'dir') { if (picker.target) $('#p_' + picker.target).value = $('#pickHere').textContent; }
+    else { if (!picker.selected.length) { $('#pickMsg').textContent = '请先单击选中一个文件'; return; } applySelection(); }
     closePicker();
   });
   $('#pickSelectAll').addEventListener('click', selectAllFiles);
@@ -400,9 +437,11 @@ let scriptPickerMode = false;
 function openPickerForScript() {
   scriptPickerMode = true;
   picker = { target: null, kind: 'file', multi: false, selected: [] };
-  $('#pickTitle').textContent = '选稿子 txt（整段文字也行）';
-  $('#pickChoose').style.display = 'none';
+  $('#pickTitle').textContent = '选稿子 txt（双击文件直接选中）';
+  $('#pickChoose').textContent = '确定（用当前目录）';
+  $('#pickChoose').style.display = '';
   $('#pickSelectAll').style.display = 'none';
+  $('#pickMsg').textContent = '双击文件直接选中并返回；或进入目录后点「确定」。';
   $('#picker').classList.add('on');
   browse('');
 }
