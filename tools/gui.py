@@ -76,7 +76,7 @@ STEPS = [
      "desc": "去直流、高通、按需降噪/去混响、裁尾，产出干净的参考段和 like/。", "params": [
          P("reads", "files_multi", help="原始录音 wav（可多选）", required=True),
          P("out", "text", "--out", help="输出目录（ref/）", required=True),
-         P("script", "file", "--script", help="对照稿 txt"),
+         P("script", "file", "--script", help="对照稿 txt（一句一行；整段文字请先把每句拆成一行，别选文件夹）"),
          P("lang", "select", "--lang", "{{lang}}", ["zh", "en"], "语言"),
          P("rate", "number", "--rate", help="语速倍率"),
          P("lufs", "number", "--lufs", "-23.0", None, "目标响度"),

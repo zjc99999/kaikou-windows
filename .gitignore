@@ -14,3 +14,7 @@ work/
 tools/gui_config.json
 _test_*
 _vo_gui/
+
+# 视觉工具临时缓存
+.dsh-vision-router/
+

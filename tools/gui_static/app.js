@@ -210,6 +210,10 @@ async function stopPage() {
 function openPicker(key, kind, multi) {
   picker = { target: key, kind, multi, selected: [] };
   $('#pickTitle').textContent = (kind === 'dir' ? '选择目录' : '选择文件') + ' · ' + key;
+  // 选文件时，「选择当前目录」会把文件夹塞进输入框，Windows 下 read_text 读目录报 PermissionError。
+  // 文件模式禁用它，只能双击具体文件；目录模式才允许选当前目录。
+  const chooseBtn = $('#pickChoose');
+  chooseBtn.style.display = kind === 'dir' ? '' : 'none';
   $('#picker').classList.add('on');
   browse('');
 }
@@ -241,7 +245,7 @@ function choose(path) {
     closePicker();
   }
 }
-function closePicker() { $('#picker').classList.remove('on'); }
+function closePicker() { $('#picker').classList.remove('on'); $('#pickChoose').style.display = ''; }
 
 /* ---------- 文档 ---------- */
 async function loadDoc() {
@@ -259,6 +263,7 @@ async function browseOutput() {
     $('#picker').classList.add('on');
     picker = { target: null, kind: 'dir', multi: false, selected: [] };
     $('#pickTitle').textContent = '输出目录';
+    $('#pickChoose').style.display = '';   // 目录模式允许选当前目录
     await browse(out || '');
   })();
 }
