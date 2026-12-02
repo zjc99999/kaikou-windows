@@ -90,6 +90,90 @@ PLABELS = {
     "round": "候选 wav 目录", "list": "录音清单 JSON",
 }
 
+# 「填什么」提示：每个参数标清 目录/文件，并给默认值与示例。
+# 按参数 key 索引；同名不同义的（out / dst 等）用 ("步骤id", "key") 覆盖。
+# 值格式：(pathkind, example)。pathkind 为 None 时沿用一个 kind 本身的语义。
+FIELD_HINTS = {
+    # 配置
+    "python": ("file", r"D:\Ai\ComfyUI_windows_portable\python_embeded\python.exe"),
+    "comfy_root": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI"),
+    "tts_model": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\Qwen3-TTS\Qwen3-TTS-12Hz-1.7B-Base"),
+    "aligner": ("dir", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\Qwen3-ASR\Qwen3-ForcedAligner-0.6B"),
+    "whisper": ("file", r"D:\Ai\ComfyUI_windows_portable\ComfyUI\models\stt\whisper\large-v3.pt"),
+    "project_dir": ("dir", r"D:\Projects\dsh\kaikou"),
+    "lang": (None, "zh（中文）/ en（英文）"),
+    "takes": (None, "4（交付建议 3–4；快速试跑可填 1）"),
+    "recorder_port": (None, "8765"),
+    "audition_port": (None, "8766"),
+    "env_extra": (None, "HF_ENDPOINT=https://hf-mirror.com"),
+    # 步骤参数（通用）
+    "script": ("file", "ref/script_zh.txt（一句一行；整段文字会自动拆句）"),
+    "reads": ("files_multi", "ref/raw/S1_1.wav, ref/raw/S1_2.wav（照稿念的 S 系列）"),
+    "free": ("files_multi", "ref/raw/F_1.wav（没稿子、随便说的录音）"),
+    "ref": ("file", "ref/ref.wav（参考清理挑出的干净参考段）"),
+    "like": ("files_multi", "ref/like/（对照真录音，算「像不像」）"),
+    "voiceprint": ("files_multi", "ref/like/（只用声纹模式时的对照 wav）"),
+    "voodir": ("dir", "vo（里面要有 lines/ 子目录）"),
+    "timeline": ("file", "timeline.json"),
+    "wav": ("file", "vo/narration.wav（整条旁白 wav）"),
+    "whole": ("file", "vo/narration.wav（整段对齐用）"),
+    "expect": ("file", "期望读法.json（注意是 JSON 文件路径，不是把句子粘进来）"),
+    "idioms": ("file", "成语表.txt"),
+    "tics": ("file", "口头禅表.txt"),
+    "src": ("file", "vo/narration.wav（输入 wav）"),
+    "dst": ("file", "vo/narration_fx.wav（输出 wav）"),
+    "report": ("file", "vo/pace_report.txt"),
+    "save_voice": ("dir", "vo（保存 voice.json 的目录）"),
+    "voice": ("file", "vo/voice.json"),
+    "round": ("dir", "vo/takes（候选 wav 所在文件夹）"),
+    "list": ("file", "tools/recorder/list_zh.json（留空用默认清单）"),
+    "lang": (None, "zh / en（按稿子自动判定，一般不用改）"),
+    "takes": (None, "4（每句生成几遍供挑选）"),
+    "top": (None, "3（产出几条参考段）"),
+    "rate": (None, "1.0（语速倍率，1.1 = 快 10%）"),
+    "ref_tempo": (None, "1.0（参考段变速）"),
+    "lufs": (None, "-23.0（目标响度）"),
+    "tempo": (None, "1.07（倍率，1.1 = 快 10%）"),
+    "lead": (None, "1.6（片头留白秒）"),
+    "tail": (None, "3.0（片尾留白秒）"),
+    "head": (None, "0（片头秒）"),
+    "cps": (None, "5.0（中文每秒字数）"),
+    "wps": (None, "2.6（英文每秒词数）"),
+    "margin": (None, "1.0（报疑阈值）"),
+    "max_line": (None, "单句最大字数"),
+    "max_breath": (None, "单口气最大字数"),
+    "temperature": (None, "采样温度，留空用模型默认"),
+    "chunk_words": (None, "英文分块词数"),
+    "seed": (None, "随机种子，留空随机"),
+    "pause_scale": (None, "停顿缩放"),
+    "kind": (None, "canyon 空谷 / tape 老录音机 / water 水下"),
+    "hint": (None, "给 Whisper 的提示词，留空用默认"),
+    "lines": (None, "只查这些句号，如 1,3,5"),
+    "wpe": (None, "勾上做 WPE 去混响"),
+    "voiceprint_only": (None, "勾上只用声纹（不传参考文本）"),
+    "fit_rate": (None, "勾上自动匹配语速"),
+}
+# 同一个 key 在不同步骤含义不同时，用 ("步骤id", "key") 覆盖上面的通用提示
+FIELD_OVERRIDES = {
+    ("ref_prep", "out"): ("dir", "ref（输出目录：ref.wav / ref.txt / like/ 放这里）"),
+    ("voice", "out"): ("dir", "vo（输出目录：takes/ / lines/ / cache/ 放这里）"),
+    ("recorder", "out"): ("dir", "ref/raw（录音输出目录）"),
+    ("polyphone", "out"): ("dir", "polyphone（输出目录）"),
+    ("timeline", "out"): ("file", "timeline.json（输出文件）"),
+    ("fx", "dst"): ("file", "vo/narration_fx.wav（输出 wav 文件）"),
+    ("tempo", "src"): ("dir", "vo（配音目录，里面要有 lines/）"),
+    ("tempo", "dst"): ("dir", "vo/fast（输出配音目录，脚本自动新建）"),
+    ("pace", "src"): ("dir", "vo/fast（配音目录，里面要有 lines/ 和 align/）"),
+    ("pace", "dst"): ("dir", "vo/paced（输出配音目录）"),
+}
+
+
+def field_hint(step_id, key):
+    """返回 (pathkind, example)；缺省时按参数自身 kind 推断 pathkind。"""
+    pk, ex = FIELD_OVERRIDES.get((step_id, key), FIELD_HINTS.get(key, (None, None)))
+    return pk, ex
+
+
 # 高级参数收进折叠区，常用参数一眼看清
 ADVANCED_KEYS = {
     "rate", "lufs", "wpe", "hint", "voiceprint", "ref_tempo", "save_voice", "voice",
@@ -698,14 +782,28 @@ class Handler(BaseHTTPRequestHandler):
             steps = []
             for s in STEPS:
                 x = dict(s)
-                x["params"] = [dict(p, label=p.get("label") or PLABELS.get(p["key"], p["key"]),
-                                    advanced=p["key"] in ADVANCED_KEYS)
-                               for p in s["params"]]
+                params = []
+                for p in s["params"]:
+                    q = dict(p, label=p.get("label") or PLABELS.get(p["key"], p["key"]),
+                             advanced=p["key"] in ADVANCED_KEYS)
+                    pk, ex = field_hint(s["id"], p["key"])
+                    # 目录/文件参数即使前端没写死 kind，也补一个 pathkind 给前端渲染浏览按钮
+                    q["pathkind"] = pk or (p["kind"] if p["kind"] in ("file", "dir", "files_multi") else None)
+                    q["example"] = ex
+                    params.append(q)
+                x["params"] = params
                 x["guide"] = STEP_GUIDE.get(s["id"], "")
                 x["why"] = STEP_WHY.get(s["id"], "")
                 x["fidelity"] = STEP_FIDELITY.get(s["id"], "")
                 steps.append(x)
-            return self._json({"config": cfg, "config_fields": CONFIG_FIELDS,
+            fields = []
+            for f in CONFIG_FIELDS:
+                q = dict(f)
+                pk, ex = field_hint("", f["key"])
+                q["pathkind"] = f.get("pathkind") or pk
+                q["example"] = ex or f.get("help", "")
+                fields.append(q)
+            return self._json({"config": cfg, "config_fields": fields,
                                "steps": steps, "root": str(ROOT)})
         if path == "/api/discover":
             return self._json(discover(cfg))

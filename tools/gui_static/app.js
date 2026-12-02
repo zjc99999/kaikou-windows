@@ -56,6 +56,8 @@ function post(path, body) {
   return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// 路径类字段的语义标签，直接显示在输入框旁，避免「填目录还是文件」的困惑
+const PATHKIND_LABEL = { file: '📄 文件', dir: '📁 目录', files_multi: '📄 多个文件', out: '📄/📁 输出' };
 
 /* ---------- 导航 ---------- */
 function bindTabs() {
@@ -68,25 +70,29 @@ function bindTabs() {
 /* ---------- 配置页 ---------- */
 function fieldHTML(f, val) {
   const id = 'cfg_' + f.key;
+  const pk = f.pathkind;
+  const ex = f.example || '';
+  const kindTag = pk ? `<span class="pkind">${PATHKIND_LABEL[pk] || pk}</span>` : '';
+  const fh = (extra) => `<div class="fh">${f.help ? esc(f.help) : ''}${ex ? `　例：<code>${esc(ex)}</code>` : ''}${extra || ''}</div>`;
   if (f.type === 'select') {
-    return `<div class="field"><label>${esc(f.label)}</label>
+    return `<div class="field"><label>${esc(f.label)}${kindTag}</label>
       <select id="${id}">${f.options.map(o => `<option ${String(val) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
-      <div class="fh">${esc(f.help)}</div></div>`;
+      ${fh()}</div>`;
   }
   if (f.type === 'textarea') {
-    return `<div class="field"><label>${esc(f.label)}</label>
-      <textarea id="${id}">${esc(val || '')}</textarea><div class="fh">${esc(f.help)}</div></div>`;
+    return `<div class="field"><label>${esc(f.label)}${kindTag}</label>
+      <textarea id="${id}" placeholder="${esc(ex)}">${esc(val || '')}</textarea>${fh()}</div>`;
   }
   // 路径类配置也加浏览按钮（file=选具体文件，dir=选目录）
-  if (f.pathkind) {
-    return `<div class="field"><label>${esc(f.label)}</label>
-      <div class="picker"><input id="${id}" type="text" value="${esc(val == null ? '' : val)}">
-      <button class="btn picker-btn" data-key="${f.key}" data-kind="${esc(f.pathkind)}" data-multi="false" data-scope="cfg">浏览…</button></div>
-      <div class="fh">${esc(f.help)}</div></div>`;
+  if (pk) {
+    return `<div class="field"><label>${esc(f.label)}${kindTag}</label>
+      <div class="picker"><input id="${id}" type="text" placeholder="${esc(ex)}" value="${esc(val == null ? '' : val)}">
+      <button class="btn picker-btn" data-key="${f.key}" data-kind="${esc(pk)}" data-multi="false" data-scope="cfg">浏览…</button></div>
+      ${fh()}</div>`;
   }
-  return `<div class="field"><label>${esc(f.label)}</label>
-    <input id="${id}" type="text" value="${esc(val == null ? '' : val)}">
-    <div class="fh">${esc(f.help)}</div></div>`;
+  return `<div class="field"><label>${esc(f.label)}${kindTag}</label>
+    <input id="${id}" type="text" placeholder="${esc(ex)}" value="${esc(val == null ? '' : val)}">
+    ${fh()}</div>`;
 }
 function renderConfig() {
   $('#configFields').innerHTML = META.config_fields.map(f => fieldHTML(f, META.config[f.key])).join('');
@@ -126,18 +132,22 @@ function renderSteps() {
 function inputHTML(p) {
   const id = 'p_' + p.key;
   const req = p.required ? '<span class="req">*</span>' : '';
-  const help = p.help ? `<div class="fh">${esc(p.help)}</div>` : '';
-  const pickBtn = (kind) => `<button class="btn picker-btn" data-key="${p.key}" data-kind="${kind}" data-multi="${p.kind === 'files_multi'}">浏览…</button>`;
   let def = p.default;
   if (typeof def === 'string' && def.startsWith('{{')) def = String(META.config[def.slice(2, -2)] ?? '');
   const defVal = Array.isArray(def) ? def.join(', ') : (def == null ? '' : String(def));
   const valAttr = (defVal && p.kind !== 'flag') ? ` value="${esc(defVal)}"` : '';
-  // 输出类文本字段（out / dst / report…）也给一个浏览按钮：定位目录、或选已有文件覆盖，仍可手动补文件名
-  const OUT_KEYS = ['out', 'dst', 'report', 'save_voice', 'save'];
+  const pk = p.pathkind || (['file', 'dir', 'files_multi'].includes(p.kind) ? p.kind : null);
+  const ex = p.example || '';
+  const kindTag = pk ? `<span class="pkind">${PATHKIND_LABEL[pk] || pk}</span>` : '';
+  const ph = ex ? `例：${ex}` : (pk === 'dir' ? '目录路径' : pk ? '文件路径' : '');
+  const help = `<div class="fh">${p.help ? esc(p.help) : ''}${defVal ? `　默认：<code>${esc(defVal)}</code>` : ''}${ex ? `　示例：<code>${esc(ex)}</code>` : ''}</div>`;
+  const pickBtn = (kind) => `<button class="btn picker-btn" data-key="${p.key}" data-kind="${kind}" data-multi="${p.kind === 'files_multi' || pk === 'files_multi'}" data-scope="step">浏览…</button>`;
+  // 输出类文本字段（out / dst / report…）：定位目录、或选已有文件覆盖，仍可手动补文件名
+  const OUT_KEYS = ['out', 'dst', 'report', 'save_voice', 'save', 'timeline'];
   const isOut = p.kind === 'text' && OUT_KEYS.includes(p.key);
   let control;
   if (isOut) {
-    control = `<div class="picker"><input id="${id}" type="text" placeholder="输出路径（可手填，或点浏览定位）"${valAttr}>${pickBtn('out')}</div>`;
+    control = `<div class="picker"><input id="${id}" type="text" placeholder="${esc(ph)}"${valAttr}>${pickBtn('out')}</div>`;
   } else switch (p.kind) {
     case 'select':
       control = `<select id="${id}">${p.options.map(o => `<option value="${esc(o)}"${String(o) === defVal ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
@@ -146,21 +156,20 @@ function inputHTML(p) {
       control = `<label class="row"><input id="${id}" type="checkbox" style="width:auto"${def ? ' checked' : ''}> 是</label>`;
       break;
     case 'file':
-      control = `<div class="picker"><input id="${id}" type="text" placeholder="文件路径"${valAttr}>${pickBtn('file')}</div>`;
-      break;
     case 'files_multi':
-      control = `<div class="picker"><input id="${id}" type="text" placeholder="可多选，或点浏览后「全选」"${valAttr}>${pickBtn('file')}</div>`;
+      control = `<div class="picker"><input id="${id}" type="text" placeholder="${esc(ph)}"${valAttr}>${pickBtn(p.kind === 'files_multi' ? 'file' : (pk || 'file'))}</div>`;
       break;
     case 'dir':
-      control = `<div class="picker"><input id="${id}" type="text" placeholder="目录路径"${valAttr}>${pickBtn('dir')}</div>`;
+      control = `<div class="picker"><input id="${id}" type="text" placeholder="${esc(ph)}"${valAttr}>${pickBtn('dir')}</div>`;
       break;
     case 'number':
-      control = `<input id="${id}" type="number" step="any"${valAttr}>`;
+      control = `<input id="${id}" type="number" step="any" placeholder="${esc(ex)}"${valAttr}>`;
       break;
     default:
-      control = `<input id="${id}" type="text"${valAttr}>`;
+      if (pk) control = `<div class="picker"><input id="${id}" type="text" placeholder="${esc(ph)}"${valAttr}>${pickBtn(pk)}</div>`;
+      else control = `<input id="${id}" type="text" placeholder="${esc(ex)}"${valAttr}>`;
   }
-  return `<div class="field" data-advanced="${p.advanced ? '1' : '0'}"><label>${esc(p.label || p.key)} ${req}</label>${control}${help}</div>`;
+  return `<div class="field" data-advanced="${p.advanced ? '1' : '0'}"><label>${esc(p.label || p.key)} ${req}${kindTag}</label>${control}${help}</div>`;
 }
 
 function renderStep() {
